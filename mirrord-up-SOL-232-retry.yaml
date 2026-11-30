@@ -1,0 +1,22 @@
+# SOL-232 retry session: order-service only, under a second session key.
+# The first session (mirrord-up-SOL-232.yaml) keeps frontend, inventory and chat local.
+# In that session the stolen hop local order-service → local inventory-service dropped the
+# check-stock response once the inventory DB pool was warm (undici "other side closed",
+# 0 bytes read), which is independent of this change. With this second key only
+# order-service is local, so its check-stock call reaches the deployed inventory pod.
+#   mirrord up -f mirrord-up-SOL-232-retry.yaml --key <second-key>
+services:
+  order-service:
+    target: { path: deployment/order-service, namespace: shop }
+    http_filter:
+      header_filter: 'baggage:\s*[^\n]*\bmirrord-session={{ key }}\b'
+    env:
+      override:
+        PORT: "8084"                     # 80, 8082, 8083 and 3000 are held by the first session
+    config_patch:
+      feature:
+        network:
+          incoming:
+            port_mapping: [[8084, 80]]   # [local, remote]: steal target port 80 into local 8084
+    run:
+      command: ["npm", "--prefix", "apps/shop/order-service", "run", "dev"]
