@@ -7,8 +7,16 @@ services:
     target: { path: deployment/order-service, namespace: shop }
     http_filter:
       header_filter: 'baggage:\s*[^\n]*\bmirrord-session={{ key }}\b'
+    env:
+      override:
+        PORT: "8084"                     # fresh local port for the retry session (first session bound 80)
+    config_patch:
+      feature:
+        network:
+          incoming:
+            port_mapping: [[8084, 80]]   # [local, remote]: steal target port 80 into local 8084
     run:
-      command: ["npm", "--prefix", "apps/shop/order-service", "run", "dev"]   # local port 80 (container port 80)
+      command: ["npm", "--prefix", "apps/shop/order-service", "run", "dev"]
 
   inventory-service:
     target: { path: deployment/inventory-service, namespace: shop }
