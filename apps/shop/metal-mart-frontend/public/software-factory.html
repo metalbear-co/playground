@@ -111,6 +111,13 @@
   .send:hover { background: var(--purple-mid); }
   .x { font: 600 15px/1 var(--body); color: var(--grey-500); background: none; border: 0; padding: 4px; cursor: pointer; }
   .x:hover { color: var(--bad); }
+  .card .top > .ids { overflow: hidden; }
+  .card .top > span:last-child { display: flex; align-items: center; flex-shrink: 0; }
+  .card .top .del { font: 600 14px/1 var(--body); color: var(--grey-500); background: none; border: 0; padding: 2px 4px; margin-left: 2px; border-radius: 6px; cursor: pointer; }
+  .card .top .del:hover { color: var(--bad); background: var(--bad-bg); }
+  .card .top .del.armed { font: 700 11px/1 var(--body); color: #fff; background: var(--bad); padding: 5px 7px; }
+  .btn.danger { border-color: var(--bad); color: var(--bad); background: #fff; }
+  .btn.danger:hover, .btn.danger.armed { background: var(--bad); color: #fff; }
 
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: 600 12.5px/1 var(--body); padding: 10px 14px; border-radius: 8px; border: 1.5px solid var(--ink); cursor: pointer; background: var(--cream); color: #000; text-decoration: none; }
   .btn:hover { background: var(--purple-mid); }
@@ -609,6 +616,41 @@
       .catch(function (err) { local[t] = { error: err.message || String(err) }; render(); });
   }
 
+  // Remove from board works at any station, also while the agent runs: it
+  // clears the server record and drops the ticket from this browser's task
+  // list. The board polls only listed tickets, so a later report from a run
+  // that is still going does not bring the card back. Stop the run itself in
+  // its Claude Code session.
+  // The first click arms the control and the second removes; the arm expires
+  // after a few seconds, so one stray click does nothing.
+  var armedDel = null, armedTimer = null;
+  function armDelete(t) {
+    armedDel = t; clearTimeout(armedTimer);
+    armedTimer = setTimeout(function () { armedDel = null; drawerHtml = ''; render(); }, 4000);
+    drawerHtml = ''; render();
+  }
+  function removeTicket(t) {
+    armedDel = null; clearTimeout(armedTimer);
+    function drop() {
+      saveTickets(myTickets().filter(function (x) { return x.ticket !== t; }));
+      delete records[t]; delete local[t];
+      var m = merged(); delete m[t]; save(MERGED_KEY, Object.keys(m).length ? m : null);
+      var h = load(HISTORY_KEY) || {}; delete h[t]; save(HISTORY_KEY, Object.keys(h).length ? h : null);
+      if (drawerId === 'real:' + t) closeDrawer();
+      render();
+    }
+    if (!records[t]) { drop(); return; }
+    authFetch(CALLBACK + '?source=' + SOURCE + '&ticket=' + encodeURIComponent(t), { method: 'DELETE' })
+      .then(drop)
+      .catch(function (err) { local[t] = { error: err.message || String(err) }; render(); });
+  }
+  function delButtonHtml(v) {
+    var on = armedDel === v.id;
+    return '<button type="button" class="del' + (on ? ' armed' : '') + '" data-del="' + esc(v.id) + '" aria-label="' +
+      (on ? 'Click again to remove ' : 'Remove ') + esc(v.id) + ' from the board" title="' + (on ? 'Click again to remove' : 'Remove from board') + '">' +
+      (on ? 'Remove?' : '×') + '</button>';
+  }
+
   // Approve & merge opens the PR on GitHub, where the merge happens, and moves
   // the card to Production on this board.
   function approve(t) {
@@ -797,7 +839,7 @@
     var bar = v.progress != null ? '<div class="bar"><i style="width:' + Math.max(6, Math.min(100, v.progress)) + '%"></i></div>'
       : (v.kind === 'real' && v.look === 'live' ? '<div class="bar"><i style="width:60%"></i></div>' : '');
     return '<div role="button" tabindex="0" class="' + cls + '" data-open="' + esc(keyOf(v)) + '" aria-label="Open ' + esc(v.id) + ' details">' +
-      '<span class="top"><span class="ids">' + idHtml(v) + kindHtml(v) + '</span>' + tagHtml(v) + '</span>' +
+      '<span class="top"><span class="ids">' + idHtml(v) + kindHtml(v) + '</span><span>' + (armedDel === v.id && v.kind === 'real' ? '' : tagHtml(v)) + (v.kind === 'real' ? delButtonHtml(v) : '') + '</span></span>' +
       '<span class="title">' + esc(v.title) + '</span>' + bar +
       (v.key ? '<span class="key" title="mirrord session key: requests with baggage mirrord-session=' + esc(v.key) + ' reach this run\'s code"><b>key</b> ' + esc(v.key) + '</span>' : '') +
       '<span class="state">' + esc(v.status) + '</span></div>';
@@ -884,11 +926,14 @@
   });
   colsEl.addEventListener('click', function (e) {
     if (e.target.closest('a')) return; // the Linear link opens in a new tab, not the panel
+    var d = e.target.closest('[data-del]');
+    if (d) { e.stopPropagation(); if (armedDel === d.dataset.del) removeTicket(d.dataset.del); else armDelete(d.dataset.del); return; }
     var b = e.target.closest('[data-open]');
     if (b) openDrawer(b.dataset.open);
   });
   colsEl.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.target.closest('[data-del]')) return; // the remove button handles its own keys
     var b = e.target.closest('[data-open]');
     if (!b || e.target !== b) return;
     e.preventDefault();
@@ -1093,9 +1138,14 @@
     }
     if (tabIdx > at) body += '<div class="waiting">This station has not started. The ticket is at ' + esc(STAGES[at].name) + '.</div>';
     else body += v.kind === 'sim' ? simTab(v, tab) : realTab(v, tab);
-    if (v.kind === 'real' && v.rec && (v.look === 'fail' || v.look === 'ready' || v.col === 'production')) {
-      body += '<div class="actions" style="margin-top:auto">' + (v.look === 'fail' ? '<button class="btn" type="button" data-retry="' + esc(v.id) + '">Run again</button>' : '') +
-        '<button class="btn" type="button" data-reset="' + esc(v.id) + '">Reset ticket</button></div>';
+    if (v.kind === 'real') {
+      var ended = v.rec && (v.look === 'fail' || v.look === 'ready' || v.col === 'production');
+      var on = armedDel === v.id;
+      body += '<div class="actions" style="margin-top:auto">' +
+        (ended && v.look === 'fail' ? '<button class="btn" type="button" data-retry="' + esc(v.id) + '">Run again</button>' : '') +
+        (ended ? '<button class="btn" type="button" data-reset="' + esc(v.id) + '">Reset ticket</button>' : '') +
+        '<button class="btn danger' + (on ? ' armed' : '') + '" type="button" data-del="' + esc(v.id) + '">' +
+        (on ? 'Click again to remove ' + esc(v.id) : 'Remove from board') + '</button></div>';
     }
     if (body !== drawerHtml) { document.getElementById('d-body').innerHTML = body; drawerHtml = body; }
   }
@@ -1109,6 +1159,7 @@
     if (b.dataset.approve) approve(b.dataset.approve);
     if (b.dataset.retry) { closeDrawer(); runTicket(b.dataset.retry); }
     if (b.dataset.reset) resetTicket(b.dataset.reset);
+    if (b.dataset.del) { if (armedDel === b.dataset.del) removeTicket(b.dataset.del); else armDelete(b.dataset.del); }
   });
 
   // ---- Add a real ticket to this board's task list ----
