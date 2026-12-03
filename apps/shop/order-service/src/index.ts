@@ -277,8 +277,9 @@ app.post("/orders", async (req, res) => {
 
   try {
     const result = await createOrderDirect(input);
-    console.log("Order response:", JSON.stringify(result, null, 2));
-    return res.status(201).json(result);
+    const response = { ...result, time: new Date().toISOString() };
+    console.log("Order response:", JSON.stringify(response, null, 2));
+    return res.status(201).json(response);
   } catch (err) {
     console.error("Order error:", err);
     if (err instanceof OrderError) {
