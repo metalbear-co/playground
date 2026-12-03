@@ -179,6 +179,12 @@ export default function Home() {
   return (
     <div className="flex min-h-screen flex-col bg-white">
       <Header showSubtitle />
+      <div
+        role="banner"
+        className="w-full bg-red-600 px-6 py-3 text-center text-base font-semibold text-white"
+      >
+        Check out our new t-shirts!
+      </div>
       <main className="flex flex-1 flex-col">
         {/* Bento product grid */}
         <section className="flex-1 px-6 py-12">
