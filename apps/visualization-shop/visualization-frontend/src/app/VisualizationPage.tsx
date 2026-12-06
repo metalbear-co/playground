@@ -685,6 +685,163 @@ const formatMirrordAgentOwnerLabel = (owner: { username?: string; k8sUsername?: 
       : (owner.k8sUsername ?? owner.hostname ?? "unknown");
 
 /**
+ * Person filter. Many presenters share the playground cluster; the legend's hidden "Filter" lets
+ * the viewer keep one person's local sessions, agent runs, preview environments and DB branches.
+ *
+ * Who owns what:
+ * - A local session belongs to its laptop user (`owner.username`, e.g. `arisprung`).
+ * - An agent session belongs to the first name its key starts with (`ari-agent-sol-263-143012`),
+ *   and the ticket in that key belongs to the same person.
+ * - A preview environment or DB branch has only a ticket key (`SOL-263`). Its owner comes from the
+ *   demo boards' ticket records (`started_by`, e.g. "Ari Sprung"), read from the shop's callback API.
+ * - A person's first name and full name without spaces both name them ("Ari Sprung" → `ari`,
+ *   `arisprung`), so a laptop user and an agent key of the same person land in one entry.
+ * - A split queue follows its session; a queue whose session is not in the session list (a
+ *   preview's queue) stays visible. mirrord CI sessions belong to nobody and are hidden.
+ */
+type FilterPerson = { id: string; label: string; terms: Set<string>; tickets: Set<string> };
+
+const SHOP_CALLBACK_URL = process.env.NEXT_PUBLIC_SHOP_CALLBACK_URL || "/shop/api/cloud-agents/callback";
+const BOARD_SOURCES = ["cloud-agents-dashboard", "software-factory"];
+const BOARD_NAME_STORAGE_KEY = "metal-mart-cloud-agents:dev";
+const MAX_TICKETS_PER_LOOKUP = 25;
+const AGENT_KEY_RE = /^([a-z0-9]{1,16})-agent-([a-z]+-\d+)-/;
+
+const ticketOf = (raw: string | undefined) => {
+  const m = /^([A-Za-z]+-\d+)/.exec(raw?.trim() ?? "");
+  return m ? m[1].toUpperCase() : undefined;
+};
+
+/** "Ari Sprung" → ["ari", "arisprung"]; a single word gives one term. */
+const nameTerms = (name: string): string[] => {
+  const words = name
+    .normalize("NFD")
+    .toLowerCase()
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-z0-9]/g, ""))
+    .filter(Boolean);
+  if (words.length === 0) return [];
+  return words.length > 1 ? [words[0], words.join("")] : [words[0]];
+};
+
+/** The tickets whose owner the board records can tell: preview keys, DB branches, agent keys. */
+const ticketsToLookUp = (body: Partial<OperatorStatusResponse>): string[] => {
+  const tickets = new Set<string>();
+  for (const p of body.previewSessions ?? []) {
+    const t = ticketOf(p.key);
+    if (t) tickets.add(t);
+  }
+  for (const b of body.pgBranches ?? []) {
+    const t = ticketOf(b.branchId);
+    if (t) tickets.add(t);
+  }
+  for (const s of body.sessions ?? []) {
+    if (s.owner.username !== AGENT_OS_USERNAME) continue;
+    const m = AGENT_KEY_RE.exec(s.key ?? "");
+    const t = m ? m[2].toUpperCase() : ticketOf(s.key ?? s.branchName?.split("/").pop());
+    if (t) tickets.add(t);
+  }
+  return [...tickets].sort();
+};
+
+/** Ticket → `started_by` from both boards' records. Missing records and errors give no owner. */
+const fetchTicketOwners = async (tickets: string[]): Promise<Record<string, string>> => {
+  const owners: Record<string, string> = {};
+  const chunks: string[][] = [];
+  for (let i = 0; i < tickets.length; i += MAX_TICKETS_PER_LOOKUP) {
+    chunks.push(tickets.slice(i, i + MAX_TICKETS_PER_LOOKUP));
+  }
+  await Promise.all(
+    chunks.flatMap((chunk) =>
+      BOARD_SOURCES.map(async (source) => {
+        try {
+          const url = `${SHOP_CALLBACK_URL}?source=${source}&tickets=${encodeURIComponent(chunk.join(","))}`;
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) return;
+          const body = (await res.json()) as { results?: Record<string, { started_by?: unknown } | null> };
+          for (const [ticket, record] of Object.entries(body.results ?? {})) {
+            const who = record?.started_by;
+            if (typeof who === "string" && who.trim() && !owners[ticket]) owners[ticket] = who.trim();
+          }
+        } catch {
+          // The shop is another app; without its records, previews just have no owner.
+        }
+      }),
+    ),
+  );
+  return owners;
+};
+
+const buildFilterPeople = (
+  body: Partial<OperatorStatusResponse>,
+  ticketOwners: Record<string, string>,
+): FilterPerson[] => {
+  const people = new Map<string, FilterPerson>();
+  const byTerm = (term: string) => [...people.values()].find((p) => p.terms.has(term));
+  const personFor = (terms: string[], label: string) => {
+    const found = terms.map(byTerm).find(Boolean);
+    if (found) {
+      terms.forEach((t) => found.terms.add(t));
+      return found;
+    }
+    const person: FilterPerson = { id: terms[0], label, terms: new Set(terms), tickets: new Set() };
+    people.set(person.id, person);
+    return person;
+  };
+
+  for (const [ticket, name] of Object.entries(ticketOwners)) {
+    const terms = nameTerms(name);
+    if (terms.length) personFor(terms, name).tickets.add(ticket);
+  }
+  for (const s of body.sessions ?? []) {
+    if (isMirrordCiOwner(s.owner)) continue;
+    if (s.owner.username === AGENT_OS_USERNAME) {
+      const m = AGENT_KEY_RE.exec(s.key ?? "");
+      if (m) personFor([m[1]], m[1]).tickets.add(m[2].toUpperCase());
+      continue;
+    }
+    const user = s.owner.username?.trim().toLowerCase();
+    if (user && user !== "unknown") personFor([user], s.owner.username.trim());
+  }
+  return [...people.values()];
+};
+
+/** Keeps only what belongs to `person`; see the person filter note above. */
+const filterOperatorStatusForPerson = (
+  body: Partial<OperatorStatusResponse>,
+  person: FilterPerson,
+): Partial<OperatorStatusResponse> => {
+  const ownsTicket = (raw: string | undefined) => {
+    const t = ticketOf(raw);
+    return t !== undefined && person.tickets.has(t);
+  };
+  const sessions = body.sessions ?? [];
+  const allSessionIds = new Set(sessions.map((s) => s.sessionId));
+  const kept = sessions.filter((s) => {
+    if (isMirrordCiOwner(s.owner)) return false;
+    if (s.owner.username === AGENT_OS_USERNAME) {
+      const m = AGENT_KEY_RE.exec(s.key ?? "");
+      return m ? person.terms.has(m[1]) : ownsTicket(s.key ?? s.branchName?.split("/").pop());
+    }
+    return person.terms.has(s.owner.username?.trim().toLowerCase() ?? "");
+  });
+  const keptIds = new Set(kept.map((s) => s.sessionId));
+  const keepQueue = (q: { sessionId: string }) => keptIds.has(q.sessionId) || !allSessionIds.has(q.sessionId);
+  return {
+    ...body,
+    sessions: kept,
+    kafkaTopics: (body.kafkaTopics ?? []).filter(keepQueue),
+    sqsQueues: (body.sqsQueues ?? []).filter(keepQueue),
+    rmqQueues: (body.rmqQueues ?? []).filter(keepQueue),
+    temporalQueues: (body.temporalQueues ?? []).filter(keepQueue),
+    pgBranches: (body.pgBranches ?? []).filter(
+      (b) => ownsTicket(b.branchId) || b.owners.some((o) => person.terms.has(o.username?.toLowerCase() ?? "")),
+    ),
+    previewSessions: (body.previewSessions ?? []).filter((p) => ownsTicket(p.key)),
+  };
+};
+
+/**
  * Build an index of possible string aliases for each architecture node so snapshot targets can be
  * matched regardless of naming conventions (k8s resource vs repo path, etc.).
  */
@@ -1194,6 +1351,14 @@ export default function VisualizationPage() {
     });
   }, [pgBranchesRaw]);
   const [previewSessions, setPreviewSessions] = useState<PreviewSession[]>([]);
+  const [operatorStatusRaw, setOperatorStatusRaw] = useState<Partial<OperatorStatusResponse> | null>(null);
+  const [ticketOwners, setTicketOwners] = useState<Record<string, string>>({});
+  /** Person filter: null shows everyone (the default on every page load). */
+  const [filterPersonId, setFilterPersonId] = useState<string | null>(null);
+  /** The chosen person as last seen, so the filter holds while they have nothing running. */
+  const [filterPersonLast, setFilterPersonLast] = useState<FilterPerson | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [viewerTerms, setViewerTerms] = useState<string[]>([]);
   const aliasIndex = useMemo(() => buildAliasIndex(), []);
   const [dynamicNodePositions, setDynamicNodePositions] = useState<
     Map<string, { x: number; y: number }>
@@ -3708,18 +3873,64 @@ export default function VisualizationPage() {
       const body = (await response.json()) as Partial<OperatorStatusResponse>;
       console.log("Operator status response:", body);
       if (isMountedRef.current) {
-        setOperatorSessions((body.sessions ?? []).map(normalizeOperatorSession));
-        setKafkaTopics(body.kafkaTopics ?? []);
-        setSqsQueues(body.sqsQueues ?? []);
-        setRmqQueues(body.rmqQueues ?? []);
-        setTemporalQueues(body.temporalQueues ?? []);
-        setPgBranches(body.pgBranches ?? []);
-        setPreviewSessions(body.previewSessions ?? []);
+        setOperatorStatusRaw(body);
       }
     } catch (error) {
       console.warn("Failed to fetch operator status:", (error as Error).message);
     }
   }, [operatorStatusUrl, mockQueryString]);
+
+  // The viewer's own name, from the demo boards on the same origin, marks their entry "(you)".
+  useEffect(() => {
+    try {
+      const name = JSON.parse(window.localStorage.getItem(BOARD_NAME_STORAGE_KEY) || "null");
+      if (typeof name === "string") setViewerTerms(nameTerms(name));
+    } catch {
+      // No stored name: no entry is marked.
+    }
+  }, []);
+
+  // Ticket owners change only when the set of tickets on the cluster changes.
+  const ticketLookupKey = useMemo(
+    () => (operatorStatusRaw ? ticketsToLookUp(operatorStatusRaw).join(",") : ""),
+    [operatorStatusRaw],
+  );
+  useEffect(() => {
+    if (!ticketLookupKey) return;
+    let cancelled = false;
+    void fetchTicketOwners(ticketLookupKey.split(",")).then((owners) => {
+      if (!cancelled && isMountedRef.current) setTicketOwners(owners);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ticketLookupKey]);
+
+  const filterPeople = useMemo(() => {
+    const people = operatorStatusRaw ? buildFilterPeople(operatorStatusRaw, ticketOwners) : [];
+    const isViewer = (p: FilterPerson) => viewerTerms.some((t) => p.terms.has(t));
+    return people.sort(
+      (a, b) => Number(isViewer(b)) - Number(isViewer(a)) || a.label.localeCompare(b.label),
+    ).map((p) => ({ person: p, isViewer: isViewer(p) }));
+  }, [operatorStatusRaw, ticketOwners, viewerTerms]);
+
+  const filterPerson = useMemo(() => {
+    if (!filterPersonId) return null;
+    const current = filterPeople.find((e) => e.person.id === filterPersonId)?.person;
+    return current ?? (filterPersonLast?.id === filterPersonId ? filterPersonLast : null);
+  }, [filterPeople, filterPersonId, filterPersonLast]);
+
+  useEffect(() => {
+    if (!operatorStatusRaw) return;
+    const body = filterPerson ? filterOperatorStatusForPerson(operatorStatusRaw, filterPerson) : operatorStatusRaw;
+    setOperatorSessions((body.sessions ?? []).map(normalizeOperatorSession));
+    setKafkaTopics(body.kafkaTopics ?? []);
+    setSqsQueues(body.sqsQueues ?? []);
+    setRmqQueues(body.rmqQueues ?? []);
+    setTemporalQueues(body.temporalQueues ?? []);
+    setPgBranches(body.pgBranches ?? []);
+    setPreviewSessions(body.previewSessions ?? []);
+  }, [operatorStatusRaw, filterPerson]);
 
   useEffect(() => {
     let cancelled = false;
@@ -4517,6 +4728,39 @@ export default function VisualizationPage() {
                 )}
               </div>
             ))}
+          </div>
+          <div className="mt-3 border-t border-[#E5E7EB] pt-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setFilterOpen((open) => !open)}
+              aria-expanded={filterOpen}
+              className={`font-medium ${filterPerson ? "text-[#4F46E5]" : "text-[#9CA3AF] hover:text-[#4B5563]"}`}
+            >
+              {filterPerson ? `Filter: ${filterPerson.label}` : "Filter"} {filterOpen ? "▴" : "▾"}
+            </button>
+            {filterOpen && (
+              <select
+                aria-label="Show the sessions of"
+                value={filterPerson?.id ?? ""}
+                onChange={(e) => {
+                  const id = e.target.value || null;
+                  setFilterPersonId(id);
+                  setFilterPersonLast(filterPeople.find((p) => p.person.id === id)?.person ?? null);
+                }}
+                className="mt-1.5 block w-full rounded-md border border-[#D1D5DB] bg-white px-2 py-1 text-xs text-[#111827] outline-none focus:border-[#4F46E5]"
+              >
+                <option value="">All</option>
+                {filterPerson && !filterPeople.some((p) => p.person.id === filterPerson.id) && (
+                  <option value={filterPerson.id}>{filterPerson.label} (nothing running)</option>
+                )}
+                {filterPeople.map(({ person, isViewer }) => (
+                  <option key={person.id} value={person.id}>
+                    {person.label}
+                    {isViewer ? " (you)" : ""}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </Panel>
         {!SHOW_SNAPSHOT_PANEL && (
