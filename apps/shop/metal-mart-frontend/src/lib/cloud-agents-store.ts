@@ -216,7 +216,24 @@ export type TicketRecord = {
   received_at: string;
 };
 
-export type RunInfo = { run_id: string; ticket: string; source: RecordSource };
+/**
+ * What the agent can learn about its run from GET /api/cloud-agents/callback?run_id=.
+ * `started_by_key` is the presenter's first name as a key part (see personKey), so the
+ * agent can name its mirrord session key after who started it: `ari-agent-sol-263-143012`.
+ */
+export type RunInfo = { run_id: string; ticket: string; source: RecordSource; started_by_key?: string };
+
+/**
+ * The first word of a presenter's name, lower-case ASCII letters and digits only, at
+ * most 16 characters: "Ari Sprung" -> "ari", "Luís Gil" -> "luis". It goes into a
+ * mirrord session key, which the agent's header filters match as one word, so it must
+ * not carry spaces, dashes or punctuation. Undefined when nothing usable is left.
+ */
+export function personKey(name: string | undefined): string | undefined {
+  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
+  const k = first.normalize("NFD").replace(/[^A-Za-z0-9]/g, "").toLowerCase().slice(0, 16);
+  return k || undefined;
+}
 
 export const ACTIVE_MS = 45 * 60 * 1000;
 const MAX_RECORDS = 200;
@@ -310,7 +327,8 @@ export function claimTicket(
     received_at: now,
   };
   setRecord(claimed);
-  runs.set(runId, { run_id: runId, ticket, source });
+  const who = personKey(startedBy);
+  runs.set(runId, { run_id: runId, ticket, source, ...(who ? { started_by_key: who } : {}) });
   while (runs.size > MAX_RUNS) runs.delete(runs.keys().next().value as string);
   return { claimed, previous };
 }

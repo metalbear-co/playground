@@ -774,12 +774,13 @@
   var simClock = 0;    // simulated seconds since the page opened
   var simStart = {};   // id -> simClock value when its script started (absent: in the bucket)
   var simKeys = {};    // id -> mirrord session key, in the agent's format
-  // The agent's session key is `<ticket>-<YYYYMMDD-HHMMSS>` in lower case,
-  // e.g. sol-211-20261122-085206. A simulated task gets one in the same format,
-  // from the time its script started.
+  // The agent's session key is `<presenter>-agent-<ticket>-<HHMMSS>` in lower
+  // case, e.g. ari-agent-sol-211-085206 (without the presenter when the board
+  // has no name). A simulated task gets one without the presenter, from the time
+  // its script started.
   function makeKey(id, ms) {
     var d = new Date(ms), p = function (n) { return (n < 10 ? '0' : '') + n; };
-    return id.toLowerCase() + '-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+    return 'agent-' + id.toLowerCase() + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
   }
   function resetSim() {
     simClock = 0; simStart = {}; simKeys = {};
