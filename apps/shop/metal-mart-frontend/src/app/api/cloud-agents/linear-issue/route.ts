@@ -5,20 +5,32 @@
  * title, description, labels, priority, estimate and project, with status
  * Backlog and the "claude-agent-demo" label (added when the template lacks it,
  * because the agent refuses issues without it). The dashboard then adds the new
- * ticket as a task row. GET reports whether the feature is configured, so the
- * page shows the button only when it works.
+ * ticket as a task row. GET reports whether the feature is configured and which
+ * templates it can copy, so the page shows one button for each template, and only
+ * when it works.
  *
- *   GET                         -> {configured, template}
- *   POST                        -> {ok, ticket, title, url, template}
+ *   GET                         -> {configured, template, templates: [{id, label}]}
+ *   POST [{"template": "SOL-262"}] -> {ok, ticket, title, url, template}
  *        Authorization: Bearer <CLOUD_AGENTS_CALLBACK_TOKEN>
+ *
+ * POST copies the template named in the body, or the first template when the body
+ * names none. It copies only a configured template: the copy gets the demo label,
+ * so copying any issue on request would let a token holder put that label on a
+ * real customer request.
  *
  * The Linear API key never leaves the server. POST requires the dashboard
  * token: the page is public, and the endpoint must not let anyone create issues.
  *
- * Configuration (server-side env, both from the cloud-agents secret):
+ * Configuration (server-side env):
  *   LINEAR_API_KEY               - Linear personal API key with Read and Create
- *                                  issues permissions on the template's team.
- *   CLOUD_AGENTS_TEMPLATE_ISSUE  - identifier of the issue to copy, e.g. SOL-205.
+ *                                  issues permissions on the templates' team
+ *                                  (cloud-agents secret).
+ *   CLOUD_AGENTS_TEMPLATE_ISSUE  - identifier of the main issue to copy, e.g.
+ *                                  SOL-205, shown as "New demo ticket"
+ *                                  (cloud-agents secret).
+ *   CLOUD_AGENTS_EXTRA_TEMPLATES - more issues to copy, each with its button text:
+ *                                  "SOL-262=New yellow banner ticket", several
+ *                                  separated by ";" (deployment env).
  *   LINEAR_API_URL               - API endpoint override (tests).
  */
 
@@ -39,10 +51,26 @@ type Template = {
   labels: { nodes: { id: string; name: string }[] };
 };
 
-function config(): { key: string; template: string } | null {
+type TemplateChoice = { id: string; label: string };
+
+function templates(): TemplateChoice[] {
+  const list: TemplateChoice[] = [];
+  const main = normalizeTicket(process.env.CLOUD_AGENTS_TEMPLATE_ISSUE);
+  if (main) list.push({ id: main, label: "New demo ticket" });
+  for (const part of (process.env.CLOUD_AGENTS_EXTRA_TEMPLATES ?? "").split(";")) {
+    const eq = part.indexOf("=");
+    const id = normalizeTicket(eq < 0 ? part : part.slice(0, eq));
+    if (!id || list.some((t) => t.id === id)) continue;
+    const label = (eq < 0 ? "" : part.slice(eq + 1)).trim().slice(0, 40) || `New ${id} ticket`;
+    list.push({ id, label });
+  }
+  return list;
+}
+
+function config(): { key: string; templates: TemplateChoice[] } | null {
   const key = process.env.LINEAR_API_KEY?.trim();
-  const template = normalizeTicket(process.env.CLOUD_AGENTS_TEMPLATE_ISSUE);
-  return key && template ? { key, template } : null;
+  const list = templates();
+  return key && list.length ? { key, templates: list } : null;
 }
 
 async function linear<T>(key: string, query: string, variables: Record<string, unknown>): Promise<T> {
@@ -79,7 +107,11 @@ const CREATE_MUTATION = `mutation Copy($input: IssueCreateInput!) {
 
 export async function GET() {
   const c = config();
-  return Response.json({ configured: Boolean(c), template: c?.template ?? null });
+  return Response.json({
+    configured: Boolean(c),
+    template: c?.templates[0].id ?? null,
+    templates: c?.templates ?? [],
+  });
 }
 
 export async function POST(req: Request) {
@@ -93,9 +125,19 @@ export async function POST(req: Request) {
     );
   }
 
+  const body = (await req.json().catch(() => null)) as { template?: unknown } | null;
+  let template = c.templates[0].id;
+  if (body?.template !== undefined && body.template !== null && body.template !== "") {
+    const asked = normalizeTicket(body.template);
+    if (!asked || !c.templates.some((t) => t.id === asked)) {
+      return Response.json({ ok: false, error: `${String(body.template)} is not a demo template` }, { status: 400 });
+    }
+    template = asked;
+  }
+
   try {
-    const { issue: t } = await linear<{ issue: Template | null }>(c.key, TEMPLATE_QUERY, { id: c.template });
-    if (!t) throw new Error(`template issue ${c.template} not found`);
+    const { issue: t } = await linear<{ issue: Template | null }>(c.key, TEMPLATE_QUERY, { id: template });
+    if (!t) throw new Error(`template issue ${template} not found`);
 
     // The team's Backlog status: the backlog-type state named "Backlog", else the first one.
     const states = [...t.team.states.nodes].sort((a, b) => a.position - b.position);
