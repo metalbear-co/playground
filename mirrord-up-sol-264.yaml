@@ -1,0 +1,15 @@
+# SOL-264 — verify the yellow banner on the home page with local code against the
+# real playground cluster. Run from the repo root:
+#   mirrord up -f mirrord-up-sol-264.yaml --key <session-key>
+# Only requests carrying `baggage: mirrord-session=<session-key>` are stolen (split mode).
+services:
+  metal-mart-frontend:
+    target: { path: deployment/metal-mart-frontend, namespace: shop }
+    http_filter:
+      header_filter: 'baggage:\s*[^\n]*\bmirrord-session={{ key }}\b'
+    env:
+      exclude: NODE_ENV                                 # cluster sets production; `next dev` needs development
+      override:
+        NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: dxas4fpir   # NEXT_PUBLIC_* is build-time, remote value is not picked up by next dev
+    run:
+      command: ["npm", "--prefix", "apps/shop/metal-mart-frontend", "run", "dev", "--", "-p", "3000"]
