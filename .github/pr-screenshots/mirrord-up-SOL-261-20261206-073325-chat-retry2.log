@@ -1,0 +1,66 @@
+
+* Local mirrord daemon already running
+* Daemon PID:
+ -> 881
+
+* Web UI:
+ -> http://127.0.0.1:59281/auth?token=<redacted>&redirect=/
+* API token:
+ -> x-auth-token: <redacted>
+
+* mirrord session monitor ready!
+
+chat-service: requesting DB branching
+chat-service: no MirrordSplitConfig defines `dbBranches` for `deployment/chat-service` in namespace `shop`, running against the source DB
+chat-service: mirrord exec (cli version 3.294.0)
+chat-service: Detected `mirrord exec` running with a CI token.
+chat-service: This run is being handled as a mirrord CI session. For future compatibility, please migrate to: `mirrord ci start` More details can be found here: https://metalbear.com/mirrord/docs/using-mirrord/mirrord-for-ci
+chat-service: mirrord ci start (cli version 3.294.0)
+chat-service: version check
+chat-service: preparing to launch process
+chat-service: checking if target binary is dynamically linked
+chat-service: target binary is dynamically linked
+chat-service: extracting layer
+chat-service: layer extracted
+chat-service: checking operator
+chat-service: checking license
+chat-service: Operator license is valid for 29 more days.
+chat-service: operator license valid
+chat-service: preparing user credentials
+chat-service: user credentials prepared
+chat-service: starting session
+chat-service: connecting to the target
+chat-service: connected to the target
+chat-service: session started
+chat-service: using operator
+chat-service: session ID: 2DC3FFDC94FD1E7E
+chat-service: ready to launch process
+chat-service: config summary
+chat-service: Running command: npm --prefix apps/shop/chat-service run dev
+chat-service: mirrord will target: deployment/chat-service, no configuration file was loaded
+chat-service: mirrord will run with the mirrord Operator
+chat-service: env: all remote environment variables will be fetched
+chat-service: fs: file operations will default to read from the remote
+chat-service: incoming: incoming traffic will be stolen
+chat-service: outgoing: forwarding is enabled on TCP and UDP
+chat-service: dns: DNS will be resolved remotely
+chat-service: internal proxy: logs will be written to /tmp/mirrord-intproxy-1796542405-vmgbi1t.log
+chat-service: Session key: sol-261r2-20261206-073325
+chat-service: If enabled, a `mirrord-key` header with this value will be injected into redirected HTTP requests and their responses, and into the queue-split messages routed to this session.
+chat-service: config summary
+chat-service: running process
+chat-service: Ready!
+chat-service: 
+chat-service: > chat-service@1.0.0 dev
+chat-service: > tsx watch src/index.ts
+chat-service: 
+chat-service: {"level":"WARN","timestamp":"2026-12-06T07:33:28.602Z","logger":"kafkajs","message":"KafkaJS v2.0.0 switched default partitioner. To retain the same partitioning behavior as in previous versions, create the producer with the option \"createPartitioner: Partitioners.LegacyPartitioner\". See the migration guide at https://kafka.js.org/docs/migration-guide-v2.0.0#producer-new-default-partitioner for details. Silence this warning by setting the environment variable \"KAFKAJS_NO_PARTITIONER_WARNING=1\""}
+chat-service: Chat service listening on port 8084
+chat-service: {"level":"ERROR","timestamp":"2026-12-06T07:33:29.150Z","logger":"kafkajs","message":"[Connection] Response CreateTopics(key: 19, version: 3)","broker":"kafka.infra.svc.cluster.local:9092","clientId":"chat-service","error":"Topic creation errors","correlationId":2,"size":112}
+chat-service: {"level":"INFO","timestamp":"2026-12-06T07:33:29.304Z","logger":"kafkajs","message":"[Consumer] Starting","groupId":"chat-service"}
+chat-service: {"level":"INFO","timestamp":"2026-12-06T07:33:38.757Z","logger":"kafkajs","message":"[ConsumerGroup] Consumer has joined the group","groupId":"chat-service","memberId":"chat-service-152d3590-2f7c-4456-bbcc-c1c9ea14a53c","leaderId":"mirrord-operator-shop-d24c3851-1074-492d-beec-8c5696261342","isLeader":false,"memberAssignment":{"mirrord-tmp-nzjxnitasm-support-chat":[0]},"groupProtocol":"range","duration":9452}
+chat-service: [mirrord-tmp-nzjxnitasm-support-chat] customer message in sol-261-20261206-073325 { partition: 0, offset: '0' }
+chat-service: [mirrord-tmp-nzjxnitasm-support-chat] bot message in sol-261-20261206-073325 { partition: 0, offset: '1' }
+chat-service: {"level":"ERROR","timestamp":"2026-12-06T07:38:35.757Z","logger":"kafkajs","message":"[Connection] Response Heartbeat(key: 12, version: 3)","broker":"kafka.infra.svc.cluster.local:9092","clientId":"chat-service","error":"The group is rebalancing, so a rejoin is needed","correlationId":40,"size":10}
+chat-service: {"level":"WARN","timestamp":"2026-12-06T07:38:35.758Z","logger":"kafkajs","message":"[Runner] The group is rebalancing, re-joining","groupId":"chat-service","memberId":"chat-service-152d3590-2f7c-4456-bbcc-c1c9ea14a53c","error":"The group is rebalancing, so a rejoin is needed"}
+chat-service: {"level":"INFO","timestamp":"2026-12-06T07:38:35.790Z","logger":"kafkajs","message":"[ConsumerGroup] Consumer has joined the group","groupId":"chat-service","memberId":"chat-service-152d3590-2f7c-4456-bbcc-c1c9ea14a53c","leaderId":"mirrord-operator-shop-d24c3851-1074-492d-beec-8c5696261342","isLeader":false,"memberAssignment":{"mirrord-tmp-nzjxnitasm-support-chat":[0]},"groupProtocol":"range","duration":32}
