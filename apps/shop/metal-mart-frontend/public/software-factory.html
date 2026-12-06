@@ -172,6 +172,7 @@
   @media (max-width: 820px) { .e2e .hide-sm { display: none; } }
   .foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 12px; color: var(--grey-500); flex-wrap: wrap; align-items: center; }
   .foot .controls { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  #new-ticket-wrap:not([hidden]) { display: inline-flex; gap: 14px; align-items: center; flex-wrap: wrap; }
   .foot label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
   .foot select { font: 500 12px/1 var(--body); padding: 4px 6px; border-radius: 6px; border: 1.5px solid var(--line); background: #fff; }
 
@@ -358,7 +359,7 @@
     <span class="controls">
       <label><input type="checkbox" id="sim-tags" /> Show SIM tags</label>
       <label>Simulation speed <select id="sim-speed"><option value="1">Normal</option><option value="4">Fast</option></select></label>
-      <span id="new-ticket-wrap" hidden><button class="link" id="new-ticket" type="button" title="Creates a new Linear issue as a copy of the demo template issue and adds it to your tasks">New demo ticket</button></span>
+      <span id="new-ticket-wrap" hidden></span>
       <button class="link" id="open-settings" type="button" title="Your Claude Code routine: dropping a task on Plan fires it">Agent settings</button>
       <button class="link" id="reset" type="button" title="Puts the simulated tasks back to their start, and clears the finished results of your tasks. Your task list and running agents stay.">Reset demo state</button>
     </span>
@@ -1200,15 +1201,22 @@
       .then(function () { location.reload(); });
   });
 
-  // New demo ticket: the server copies the template Linear issue (status
+  // New demo ticket: the server copies a template Linear issue (status
   // Backlog, label claude-agent-demo) and returns the new ticket, which becomes
-  // one of this board's tasks. Shown only when the server has a Linear API key
-  // and a template issue configured.
+  // one of this board's tasks. There is one button for each template the server
+  // has configured ("New demo ticket", "New yellow banner ticket", ...), shown
+  // only when the server also has a Linear API key.
   var LINEAR_API = 'api/cloud-agents/linear-issue';
-  var newBtn = document.getElementById('new-ticket');
-  newBtn.addEventListener('click', function () {
-    newBtn.disabled = true; newBtn.textContent = 'Creating…'; addMsg.textContent = ''; addMsg.className = 'msg';
-    authFetch(LINEAR_API, { method: 'POST' })
+  function newTicketButton(tpl) {
+    var b = document.createElement('button');
+    b.className = 'link'; b.type = 'button'; b.textContent = tpl.label;
+    b.title = 'Creates a new Linear issue as a copy of ' + tpl.id + ' and adds it to your tasks';
+    b.addEventListener('click', function () { createTicket(tpl, b); });
+    return b;
+  }
+  function createTicket(tpl, b) {
+    b.disabled = true; b.textContent = 'Creating…'; addMsg.textContent = ''; addMsg.className = 'msg';
+    authFetch(LINEAR_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ template: tpl.id }) })
       .then(readJson)
       .then(function (r) {
         if (!r.ok || !r.data.ticket) throw new Error((r.data && r.data.error) || ('HTTP ' + r.status));
@@ -1218,12 +1226,18 @@
         addMsg.textContent = 'Created ' + p.ticket + (r.data.template ? ' (copy of ' + r.data.template + ')' : '') + '.';
         render(); poll();
       })
-      .catch(function (err) { addMsg.textContent = 'New demo ticket failed: ' + (err.message || String(err)); addMsg.className = 'msg err'; })
-      .then(function () { newBtn.disabled = false; newBtn.textContent = 'New demo ticket'; });
-  });
+      .catch(function (err) { addMsg.textContent = tpl.label + ' failed: ' + (err.message || String(err)); addMsg.className = 'msg err'; })
+      .then(function () { b.disabled = false; b.textContent = tpl.label; });
+  }
   fetch(LINEAR_API, { method: 'GET' })
     .then(function (r) { return r.json(); })
-    .then(function (d) { if (d && d.configured) document.getElementById('new-ticket-wrap').hidden = false; })
+    .then(function (d) {
+      if (!d || !d.configured) return;
+      var list = d.templates && d.templates.length ? d.templates : [{ id: d.template, label: 'New demo ticket' }];
+      var wrap = document.getElementById('new-ticket-wrap');
+      list.forEach(function (tpl) { wrap.appendChild(newTicketButton(tpl)); });
+      wrap.hidden = false;
+    })
     .catch(function () {});
 
   // The heading greets by time of day and, when known, by name, like the Cloud
