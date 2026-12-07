@@ -41,7 +41,7 @@
  *        station. A report without it keeps the record's file.
  *   GET  ?ticket=SOL-175[&source=…]           -> {ticket, active, result: TicketRecord | null}
  *   GET  ?tickets=SOL-175,SOL-176[&source=…]  -> {results: {"SOL-175": TicketRecord | null, ...}}
- *   GET  ?run_id=<id>                         -> {run_id, ticket, source} | 404
+ *   GET  ?run_id=<id>                         -> {run_id, ticket, source, started_by_key?} | 404
  *        Lets an agent find out which board started its run.
  *   DELETE ?ticket=SOL-175[&source=…] | (no ticket: every record of that board)
  *        Authorization: Bearer <CLOUD_AGENTS_CALLBACK_TOKEN>
@@ -184,7 +184,7 @@ export async function POST(req: Request) {
   const stage = factory ? (normalizeStage(body.stage) ?? undefined) : undefined;
   if (factory && body.stage && !stage) return bad("stage must be one of plan, code, verify, review, pr");
   const key = factory ? (normalizeKey(body.key) ?? undefined) : undefined;
-  if (factory && body.key && !key) return bad("key must be the mirrord session key, e.g. sol-211-20261122-085206");
+  if (factory && body.key && !key) return bad("key must be the mirrord session key, e.g. ari-agent-sol-211-085206");
   const checks = factory && body.checks !== undefined ? normalizeChecks(body.checks) : undefined;
   if (checks === null) return bad("checks must be 1 to 8 items like {service, request, without, with, ok}");
   const evidence = factory && body.evidence !== undefined ? normalizeEvidence(body.evidence) : undefined;

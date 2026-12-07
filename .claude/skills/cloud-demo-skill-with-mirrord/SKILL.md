@@ -92,6 +92,9 @@ PushNotification, and stop; do not open a PR.
    ```bash
    curl -sS "$CALLBACK_URL?run_id=$RUN_ID"
    ```
+   Keep `WHO` from the answer's `started_by_key`: the first name of the presenter who
+   started the run, e.g. `ari`. Use it only when it matches `^[a-z0-9]{1,16}$`; otherwise,
+   or when the answer has none, leave `WHO` empty.
    Only when the answer has `"source":"software-factory"`, read `software-factory.md`
    (next to this file) and follow it in addition to these steps. Any other answer
    (`cloud-agents-dashboard`, an error, no answer) means a Cloud Agents dashboard run:
@@ -110,7 +113,8 @@ PushNotification, and stop; do not open a PR.
    issue's `title`, message `Reading the issue`), so the presenter's row shows the
    Linear title.
 3. Make one timestamp for the run: `TS=$(date +%Y%m%d-%H%M%S)` and the session key
-   `KEY=<id>-<TS>` lower-case, e.g. `sol-172-20261022-174500`.
+   `KEY=${WHO:+$WHO-}agent-<id>-${TS#*-}` lower-case (the time part of `TS`, `HHMMSS`),
+   e.g. `ari-agent-sol-172-174500`, or `agent-sol-172-174500` when `WHO` is empty.
 
 ## Step 2 — Implement
 
@@ -218,7 +222,7 @@ services:
    Never stop this session (see Hard rules): no `pkill`/`kill` on `mirrord`, the daemon
    or the dev servers. If startup fails or the gate hits, print the log, fix the yaml
    (`cat` and `SendUserFile` it again), then start a new `mirrord up` with a **new** key
-   (`KEY=<id>-$(date +%Y%m%d-%H%M%S)`) and a new log file, leaving the earlier one as it
+   (`KEY=${WHO:+$WHO-}agent-<id>-$(date +%H%M%S)`, lower-case) and a new log file, leaving the earlier one as it
    is. Use `pgrep -x mirrord` only to report that the session is still alive.
 
    **Retry scope.** The failed session keeps its local ports and, for the frontend, the
