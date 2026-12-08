@@ -10,6 +10,20 @@ import { getPrimaryImageUrl, type Product } from "@/lib/product";
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
+function PromoBanner() {
+  return (
+    <div
+      role="status"
+      data-testid="promo-banner"
+      className="relative z-[60] w-full bg-yellow-400 px-6 py-2.5 text-center text-sm font-semibold text-slate-900"
+    >
+      <Link href="/products" className="hover:underline underline-offset-2">
+        Check out our new t-shirts!
+      </Link>
+    </div>
+  );
+}
+
 function ProductTile({
   product,
   variant,
@@ -151,6 +165,7 @@ export default function Home() {
   if (loading) {
     return (
       <div className="flex min-h-screen flex-col bg-white">
+        <PromoBanner />
         <Header showSubtitle />
         <main className="flex flex-1 items-center justify-center p-8">
           <LoadingSpinner />
@@ -162,6 +177,7 @@ export default function Home() {
   if (error) {
     return (
       <div className="flex min-h-screen flex-col bg-white">
+        <PromoBanner />
         <Header showSubtitle />
         <main className="flex flex-1 items-center justify-center p-8">
           <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-600">
@@ -178,6 +194,7 @@ export default function Home() {
 
   return (
     <div className="flex min-h-screen flex-col bg-white">
+      <PromoBanner />
       <Header showSubtitle />
       <main className="flex flex-1 flex-col">
         {/* Bento product grid */}
