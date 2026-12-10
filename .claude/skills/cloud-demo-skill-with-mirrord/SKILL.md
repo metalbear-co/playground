@@ -282,8 +282,18 @@ Only Commit  the screenshot(s) and code changes
 ## Step 5 — PR with the `preview` label
 
 1. Commit the screenshot(s) and push the branch again (`git add .github/pr-screenshots`).
-2. Open the PR with the GitHub MCP `create_pull_request` (head `claude/<id>`, base
-   `main`). `gh pr` is blocked in cloud sessions. Body:
+2. Open the PR (head `claude/<id>`, base `main`). `gh pr` is blocked in cloud sessions.
+   Use the GitHub MCP `create_pull_request` when the session has it; otherwise write the
+   body to a file and call the REST API (the repo's `.claude/settings.json` must allowlist
+   this call, or the cloud session's permission classifier can refuse it):
+   ```bash
+   jq -n --arg title "<title>" --rawfile body /tmp/pr-body.md \
+     '{title:$title, head:"claude/<id>", base:"main", body:$body}' > /tmp/pr.json
+   gh api -X POST repos/<owner>/<repo>/pulls --input /tmp/pr.json --jq '{number, html_url}'
+   ```
+   If the call is refused, do not retry it a third time: report `failed` with the branch
+   name (Step 6b), comment the state on the Linear issue and notify.
+   Body:
 
 ```markdown
 ## Summary

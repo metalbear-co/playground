@@ -18,7 +18,11 @@
       "Bash(git checkout -B claude/*)",
       "Bash(git add *)",
       "Bash(git commit *)",
-      "Bash(git push -u origin claude/*)"
+      "Bash(git push -u origin claude/*)",
+      "Bash(gh api -X POST repos/metalbear-co/playground/pulls *)",
+      "Bash(gh api repos/metalbear-co/playground/issues/*/labels *)",
+      "Bash(gh api repos/metalbear-co/playground/issues/*/comments *)",
+      "Bash(gh api repos/metalbear-co/playground/pulls/* *)"
     ]
   }
 }
