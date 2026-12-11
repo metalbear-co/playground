@@ -180,6 +180,14 @@ export default function Home() {
     <div className="flex min-h-screen flex-col bg-white">
       <Header showSubtitle />
       <main className="flex flex-1 flex-col">
+        {/* MetalMart V2 announcement banner */}
+        <div
+          data-testid="v2-banner"
+          role="status"
+          className="w-full bg-gradient-to-r from-[#6a4ff5] to-[#f59e0b] px-6 py-4 text-center text-lg font-bold text-white shadow-sm animate-fade-in-up sm:text-xl"
+        >
+          MetalMart V2 is here!
+        </div>
         {/* Bento product grid */}
         <section className="flex-1 px-6 py-12">
           <div className="mx-auto max-w-6xl">
