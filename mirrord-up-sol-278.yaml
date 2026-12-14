@@ -1,0 +1,17 @@
+# SOL-278 — MetalMart yellow banner. Run from the playground repo root:
+#   mirrord up -f mirrord-up-sol-278.yaml --key <session-key>
+# Only the frontend changed, so only the frontend runs locally. Split mode: only requests
+# whose baggage header carries this session key are stolen; everything else keeps
+# reaching the deployed pod.
+services:
+  metal-mart-frontend:
+    target:
+      path: deployment/metal-mart-frontend
+      namespace: shop
+    http_filter:
+      header_filter: 'baggage:\s*[^\n]*\bmirrord-session={{ key }}\b'
+    env:
+      override:
+        NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: dxas4fpir   # NEXT_PUBLIC_* is build-time; the remote value is not picked up by next dev
+    run:
+      command: ["npm", "--prefix", "apps/shop/metal-mart-frontend", "run", "dev", "--", "-p", "3000"]
