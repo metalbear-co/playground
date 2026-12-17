@@ -1,0 +1,16 @@
+# SOL-284: yellow t-shirt banner on the MetalMart home page.
+# Run from the playground repo root:
+#   mirrord up -f mirrord-up-sol-284.yaml --key <session-key>
+# Split mode: only requests carrying `baggage: mirrord-session=<key>` reach the local
+# frontend; everything else keeps going to the deployed pod.
+services:
+  metal-mart-frontend:
+    target: { path: deployment/metal-mart-frontend, namespace: shop }
+    http_filter:
+      header_filter: 'baggage:\s*[^\n]*\bmirrord-session={{ key }}\b'
+    env:
+      exclude: NODE_ENV                                 # `next dev` sets its own
+      override:
+        NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: dxas4fpir    # NEXT_PUBLIC_* is build-time; remote value is not picked up by next dev
+    run:
+      command: ["npm", "--prefix", "apps/shop/metal-mart-frontend", "run", "dev", "--", "-p", "3000"]
