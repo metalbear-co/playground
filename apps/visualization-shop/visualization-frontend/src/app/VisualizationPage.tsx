@@ -671,9 +671,11 @@ const ownerIdentity = (owner: { username?: string; hostname: string }) =>
 const sanitizeHostname = (hostname: string) =>
   hostname.replace(/[^a-zA-Z0-9]/g, "-").toLowerCase();
 
-/** Node id of the local machine that syncs code into a `mirrord preview sync` preview pod. */
-const previewSyncSourceNodeId = (session: PreviewSession) =>
+/** Node ids of the local machine that syncs code into a `mirrord preview sync` preview pod. */
+const previewSyncLocalNodeId = (session: PreviewSession) =>
   `sync-local-${sanitizeHostname(session.name)}`;
+const previewSyncCliNodeId = (session: PreviewSession) =>
+  `sync-cli-${sanitizeHostname(session.name)}`;
 
 const isMirrordCiOwner = (owner: { username?: string; k8sUsername?: string; hostname?: string }) =>
   (owner.k8sUsername !== undefined && MIRRORD_CI_K8S_USERNAMES.has(owner.k8sUsername)) ||
@@ -1056,12 +1058,14 @@ const MirrordNode = ({ id, data }: NodeProps<MirrordNodeType>) => {
   const isDynamicPgBranch = id.startsWith("pg-branch-");
   const isDynamicPreview = id.startsWith("preview-");
   const isDynamicCiRunner = id.startsWith("ci-runner-");
-  /** Local machine that runs `mirrord preview sync` and sends code to a preview pod. */
-  const isPreviewSyncSource = id.startsWith("sync-local-");
+  /** Local code and mirrord CLI of a `mirrord preview sync` session, drawn like a regular local machine. */
+  const isPreviewSyncLocal = id.startsWith("sync-local-");
+  const isPreviewSyncCli = id.startsWith("sync-cli-");
+  const isPreviewSyncSource = isPreviewSyncLocal || isPreviewSyncCli;
   const useHighlightBorder = data.highlight || isDynamicAgent || isDynamicKafkaTopic || isDynamicSqsQueue || isDynamicRmqQueue || isDynamicLocal || isDynamicLayer || isDynamicPgBranch || isDynamicPreview || isDynamicCiRunner || isPreviewSyncSource;
   const isOperator = id === "mirrord-operator";
   /** Static `local-process` or per-session `dynamic-local-*` — styled blue like the Local Machine zone. */
-  const isLocalProcess = id === "local-process" || id.startsWith("dynamic-local-") || isPreviewSyncSource;
+  const isLocalProcess = id === "local-process" || id.startsWith("dynamic-local-") || isPreviewSyncLocal;
   const isCiRunnerNode = (isDynamicAgent || isLocalProcess) && data.ciRunner === true;
   /** Kafka / SQS / RabbitMQ split-queue topics — same border as infrastructure (not a separate legend color). */
   const isQueueStreamSplitNode =
@@ -1201,8 +1205,14 @@ const MirrordNode = ({ id, data }: NodeProps<MirrordNodeType>) => {
           <Handle type="source" position={Position.Top} id={`${id}-source-top`} style={handleStyle} />
         </>
       )}
-      {isPreviewSyncSource && (
+      {isPreviewSyncLocal && (
         <Handle type="source" position={Position.Right} id={`${id}-source-right`} style={handleStyle} />
+      )}
+      {isPreviewSyncCli && (
+        <>
+          <Handle type="target" position={Position.Left} id={`${id}-target-left`} style={handleStyle} />
+          <Handle type="source" position={Position.Top} id={`${id}-source-top`} style={handleStyle} />
+        </>
       )}
       {isDynamicCiRunner && (
         <>
@@ -3400,97 +3410,178 @@ export default function VisualizationPage() {
     return nodes;
   }, [previewSessions, dynamicNodePositions]);
 
-  // One local machine node for each `mirrord preview sync` preview. It sits outside the cluster,
-  // on the row of its preview pod (below the CI runner column, which stacks upward).
+  // `mirrord preview sync` previews. Each one gets a local machine drawn like a regular mirrord
+  // session: local code -> mirrord CLI -> operator. The slots continue after the local machines
+  // of regular sessions, so the two kinds never overlap.
+  const syncPreviewSessions = useMemo(
+    () => previewSessions.filter((session) => session.sync),
+    [previewSessions],
+  );
+  const regularLocalMachineSlots = hasDynamicLocalMachines
+    ? localMachineEntries.length
+    : hasLocalShopSessions
+      ? 1
+      : 0;
+
   const previewSyncSourceNodes = useMemo((): Node<NodeData>[] => {
     const palette = groupPalette.mirrord;
     const nodes: Node<NodeData>[] = [];
-    for (const session of previewSessions) {
-      if (!session.sync) continue;
-      const nodeId = previewSyncSourceNodeId(session);
-      const podPosition = previewSessionNodes.find(
-        (n) => n.id === `preview-${sanitizeHostname(session.name)}`,
-      )?.position;
-      const position = dynamicNodePositions.get(nodeId) ?? {
-        x: GITHUB_COLUMN_X,
-        y: podPosition?.y ?? operatorBasePosition.y,
+    syncPreviewSessions.forEach((session, index) => {
+      const slotX = (regularLocalMachineSlots + index) * DYNAMIC_LOCAL_SPACING_X;
+      const localId = previewSyncLocalNodeId(session);
+      const cliId = previewSyncCliNodeId(session);
+      const cliAttached = session.sync?.cliAttached ?? false;
+      const generation = session.sync?.generation;
+      const sharedStyle = {
+        borderRadius: 18,
+        backgroundColor: "transparent",
+        color: palette.text,
+        boxShadow: MIRRORD_NODE_SHADOW,
+        width: nodeWidth,
+        opacity: cliAttached ? 1 : 0.6,
+        zIndex: 10,
       };
-      const { cliAttached, generation } = session.sync;
-      nodes.push({
-        id: nodeId,
-        type: "mirrord",
-        data: {
-          group: "mirrord" as const,
-          label: (
-            <div className="flex flex-col gap-1 text-left">
-              <span className="text-sm font-bold text-slate-900">
-                Local machine{session.owner ? ` – ${session.owner}` : ""}
-              </span>
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                mirrord preview sync
-              </span>
-              <p className="text-[11px] text-slate-500">
-                Local code for {session.target.name}
-              </p>
-              <p className={`text-[11px] font-medium ${cliAttached ? "text-green-600" : "text-slate-500"}`}>
-                {cliAttached ? "CLI connected" : "CLI stopped, preview still runs"}
-                {generation !== undefined ? ` · ${generation} ${generation === 1 ? "sync" : "syncs"}` : ""}
-              </p>
-            </div>
-          ),
-        },
-        position,
-        style: {
-          borderRadius: 18,
-          backgroundColor: "transparent",
-          color: palette.text,
-          boxShadow: "0px 30px 60px rgba(59,130,246,0.25)",
-          width: nodeWidth,
-          opacity: cliAttached ? 1 : 0.6,
-          zIndex: 10,
-        },
+      const sharedProps = {
+        type: "mirrord" as const,
         sourcePosition: Position.Right,
         targetPosition: Position.Left,
         connectable: false,
         draggable: true,
         selectable: true,
+      };
+
+      nodes.push({
+        ...sharedProps,
+        id: localId,
+        data: {
+          group: "mirrord" as const,
+          label: (
+            <div className="flex flex-col gap-1 text-left">
+              <span className="text-sm font-semibold text-slate-900">Local code</span>
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Developer machine
+              </span>
+              <p className="wrap-anywhere text-xs leading-snug text-slate-600">
+                {session.target.name} source{session.owner ? ` (${session.owner})` : ""}
+              </p>
+            </div>
+          ),
+        },
+        position: dynamicNodePositions.get(localId) ?? {
+          x: localProcessBasePos.x + slotX,
+          y: localProcessBasePos.y,
+        },
+        style: sharedStyle,
+      });
+
+      nodes.push({
+        ...sharedProps,
+        id: cliId,
+        data: {
+          group: "mirrord" as const,
+          label: (
+            <div className="flex flex-col gap-1 text-left">
+              <span className="text-sm font-semibold text-slate-900">mirrord CLI</span>
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                preview sync · key {session.key}
+              </span>
+              <p className={`text-xs font-medium leading-snug ${cliAttached ? "text-green-600" : "text-slate-500"}`}>
+                {cliAttached ? "Connected" : "Stopped, preview still runs"}
+                {generation !== undefined ? ` · ${generation} ${generation === 1 ? "sync" : "syncs"}` : ""}
+              </p>
+            </div>
+          ),
+        },
+        position: dynamicNodePositions.get(cliId) ?? {
+          x: mirrordLayerBasePos.x + slotX,
+          y: mirrordLayerBasePos.y,
+        },
+        style: sharedStyle,
+      });
+    });
+    return nodes;
+  }, [syncPreviewSessions, regularLocalMachineSlots, dynamicNodePositions]);
+
+  // "Local Machine" zone around each sync session's two nodes, same look as a regular session.
+  const previewSyncZoneNodes = useMemo((): ClusterZoneNode[] => {
+    const padding = 80;
+    const zones: ClusterZoneNode[] = [];
+    for (const session of syncPreviewSessions) {
+      const members = previewSyncSourceNodes.filter(
+        (n) => n.id === previewSyncLocalNodeId(session) || n.id === previewSyncCliNodeId(session),
+      );
+      if (members.length === 0) continue;
+      const minX = Math.min(...members.map((n) => n.position.x));
+      const minY = Math.min(...members.map((n) => n.position.y));
+      const maxX = Math.max(...members.map((n) => n.position.x + nodeWidth));
+      const maxY = Math.max(...members.map((n) => n.position.y + nodeHeight));
+      const zoneWidth = maxX - minX + padding * 2;
+      const zoneHeight = maxY - minY + padding * 2;
+      zones.push({
+        id: `zone-sync-local-${sanitizeHostname(session.name)}`,
+        type: "zone",
+        position: { x: minX - padding, y: minY - padding },
+        data: {
+          label: session.owner ? `Local Machine – ${session.owner}` : "Local Machine",
+          description: "Developer laptop running mirrord preview sync. Saved files go to the preview pod.",
+          background: "rgba(191, 219, 254, 0.4)",
+          border: "#60A5FA",
+          accent: "#3B82F6",
+          zoneWidth,
+          zoneHeight,
+        },
+        style: { width: zoneWidth, height: zoneHeight, zIndex: 1, pointerEvents: "none" },
+        draggable: false,
+        selectable: false,
       });
     }
-    return nodes;
-  }, [previewSessions, previewSessionNodes, dynamicNodePositions]);
+    return zones;
+  }, [syncPreviewSessions, previewSyncSourceNodes]);
 
-  // Local machine → preview pod. Animated only while the sync CLI is connected.
+  // Local code -> mirrord CLI -> operator. Animated only while the sync CLI is connected.
   const previewSyncEdges = useMemo((): Edge[] => {
+    const mirroredStyle = intentStyles.mirrored;
     const edges: Edge[] = [];
-    for (const session of previewSessions) {
-      if (!session.sync) continue;
-      const sourceId = previewSyncSourceNodeId(session);
-      const targetId = `preview-${sanitizeHostname(session.name)}`;
-      const { cliAttached } = session.sync;
-      edges.push({
-        id: `${sourceId}-to-preview`,
-        source: sourceId,
-        target: targetId,
-        label: cliAttached ? "Code sync" : "Code sync (stopped)",
+    for (const session of syncPreviewSessions) {
+      const localId = previewSyncLocalNodeId(session);
+      const cliId = previewSyncCliNodeId(session);
+      const cliAttached = session.sync?.cliAttached ?? false;
+      const shared = {
         type: "bezier",
-        sourceHandle: `${sourceId}-source-right`,
-        targetHandle: `${targetId}-target-left`,
         animated: cliAttached,
         markerEnd: { type: MarkerType.ArrowClosed, width: 24, height: 24 },
         style: {
-          stroke: cliAttached ? "#3B82F6" : "#94A3B8",
+          stroke: cliAttached ? mirroredStyle.color : "#94A3B8",
           strokeWidth: 2.75,
-          strokeDasharray: intentStyles.mirrored.dash,
+          strokeDasharray: mirroredStyle.dash,
         },
         labelBgPadding: [6, 3] as [number, number],
         labelBgBorderRadius: 10,
         labelShowBg: true,
         labelBgStyle: { fill: "#FFFFFF" },
         labelStyle: { fontSize: 12, fontWeight: 600, fill: "#0F172A" },
+      };
+      edges.push({
+        ...shared,
+        id: `${localId}-to-${cliId}`,
+        source: localId,
+        target: cliId,
+        label: "Watch files",
+        sourceHandle: `${localId}-source-right`,
+        targetHandle: `${cliId}-target-left`,
+      });
+      edges.push({
+        ...shared,
+        id: `${cliId}-to-operator`,
+        source: cliId,
+        target: "mirrord-operator",
+        label: cliAttached ? "Code sync" : "Code sync (stopped)",
+        sourceHandle: `${cliId}-source-top`,
+        targetHandle: "operator-target-bottom",
       });
     }
     return edges;
-  }, [previewSessions]);
+  }, [syncPreviewSessions]);
 
   // Build zone overlay nodes for preview session groups (sessions sharing the same key).
   const previewSessionZoneNodes = useMemo((): ClusterZoneNode[] => {
@@ -3856,9 +3947,11 @@ export default function VisualizationPage() {
       nodes.push(...shiftedDynamicLocalNodes);
     }
     nodes.push(...ciRunnerNodes);
-    nodes.push(...previewSyncSourceNodes);
+    for (const node of [...previewSyncZoneNodes, ...previewSyncSourceNodes]) {
+      nodes.push({ ...node, position: { ...node.position, y: node.position.y + localYShift } });
+    }
     return nodes;
-  }, [previewSyncSourceNodes, visibleArchitectureNodes, dynamicAgentNodes, dynamicClusterZoneNode, githubZoneNode, localYShift, kafkaTopicNodes, sqsQueueNodes, rmqQueueNodes, temporalQueueNodes, pgBranchNodes, previewSessionNodes, previewSessionZoneNodes, hasDynamicLocalMachines, hasLocalShopSessions, dynamicLocalMachineNodes, dynamicLocalZoneNodes, scaleDownTargets, sortedAgentGroups, localOperatorSessions, ciRunnerNodes]);
+  }, [previewSyncSourceNodes, previewSyncZoneNodes, visibleArchitectureNodes, dynamicAgentNodes, dynamicClusterZoneNode, githubZoneNode, localYShift, kafkaTopicNodes, sqsQueueNodes, rmqQueueNodes, temporalQueueNodes, pgBranchNodes, previewSessionNodes, previewSessionZoneNodes, hasDynamicLocalMachines, hasLocalShopSessions, dynamicLocalMachineNodes, dynamicLocalZoneNodes, scaleDownTargets, sortedAgentGroups, localOperatorSessions, ciRunnerNodes]);
 
   const snapshotBaseUrl = useMemo(() => {
     const base =
@@ -4080,7 +4173,7 @@ export default function VisualizationPage() {
         if ("id" in change && change.id.startsWith("zone-")) continue;
         const isDynamic =
           "id" in change &&
-          (change.id.startsWith("agent-") || change.id.startsWith("kafka-topic-") || change.id.startsWith("kafka-deployed-topic-") || change.id.startsWith("sqs-queue-") || change.id.startsWith("sqs-deployed-queue-") || change.id.startsWith("rmq-queue-") || change.id.startsWith("rmq-deployed-queue-") || change.id.startsWith("dynamic-local-") || change.id.startsWith("dynamic-layer-") || change.id.startsWith("pg-branch-") || change.id.startsWith("preview-") || change.id.startsWith("ci-runner-") || change.id.startsWith("sync-local-"));
+          (change.id.startsWith("agent-") || change.id.startsWith("kafka-topic-") || change.id.startsWith("kafka-deployed-topic-") || change.id.startsWith("sqs-queue-") || change.id.startsWith("sqs-deployed-queue-") || change.id.startsWith("rmq-queue-") || change.id.startsWith("rmq-deployed-queue-") || change.id.startsWith("dynamic-local-") || change.id.startsWith("dynamic-layer-") || change.id.startsWith("pg-branch-") || change.id.startsWith("preview-") || change.id.startsWith("ci-runner-") || change.id.startsWith("sync-local-") || change.id.startsWith("sync-cli-"));
         if (
           isDynamic &&
           change.type === "position" &&
