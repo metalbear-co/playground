@@ -154,7 +154,8 @@ app.get(snapshotPaths, async (req, res) => {
     req.query.chatSplittingMock === "true" ||
     req.query.multipleSessionMock === "true" ||
     req.query.dbBranchMock === "true" ||
-    req.query.ciRunnerMock === "true"
+    req.query.ciRunnerMock === "true" ||
+    req.query.previewSyncMock === "true"
   ) {
     res.json(mockSnapshot);
     return;
@@ -323,6 +324,23 @@ type PreviewSession = {
   podName?: string;
   failureMessage?: string;
   startedAt?: string;
+  /** Who created the preview. An email username is cut at the "@". */
+  owner?: string;
+  /** Set only for `mirrord preview sync` previews: the pod runs code synced from a local machine. */
+  sync?: PreviewSyncStatus;
+};
+
+/** Code sync state of a `mirrord preview sync` preview, from the PreviewSession spec and status. */
+type PreviewSyncStatus = {
+  /** True while the `mirrord preview sync` CLI is connected. The preview keeps running without it. */
+  cliAttached: boolean;
+  /** Number of syncs applied so far. */
+  generation?: number;
+  lastSyncedAt?: string;
+  /** State of the app process in the pod, for example "running". */
+  appState?: string;
+  /** Directories in the pod that receive the synced files. */
+  remotePaths: string[];
 };
 
 type OperatorStatusResponse = {
@@ -1111,6 +1129,25 @@ const fetchPreviewSessions = async (
     const spec = (item.spec ?? {}) as Record<string, unknown>;
     const status = (item.status ?? {}) as Record<string, unknown>;
     const target = (spec.target ?? {}) as Record<string, unknown>;
+    const owner = (spec.owner ?? {}) as Record<string, unknown>;
+    const ownerUsername = typeof owner.username === "string" ? owner.username.split("@")[0] : undefined;
+    const specSync = spec.sync as Record<string, unknown> | undefined;
+    const statusSync = (status.sync ?? {}) as Record<string, unknown>;
+    const syncApp = (statusSync.app ?? {}) as Record<string, unknown>;
+    const syncEntries = Array.isArray(specSync?.entries)
+      ? (specSync.entries as Array<Record<string, unknown>>)
+      : [];
+    const sync: PreviewSyncStatus | undefined = specSync
+      ? {
+          cliAttached: statusSync.cliAttached === true,
+          ...(typeof statusSync.generation === "number" ? { generation: statusSync.generation } : {}),
+          ...(typeof statusSync.lastSyncedAt === "string" ? { lastSyncedAt: statusSync.lastSyncedAt } : {}),
+          ...(typeof syncApp.state === "string" ? { appState: syncApp.state } : {}),
+          remotePaths: syncEntries
+            .map((entry) => entry.remote)
+            .filter((remote): remote is string => typeof remote === "string"),
+        }
+      : undefined;
 
     return {
       name: (metadata.name as string) ?? "unknown",
@@ -1127,6 +1164,8 @@ const fetchPreviewSessions = async (
       podName: (status.podName as string) ?? undefined,
       failureMessage: (status.failureMessage as string) ?? undefined,
       startedAt: (status.startedAt as string) ?? undefined,
+      ...(ownerUsername ? { owner: ownerUsername } : {}),
+      ...(sync ? { sync } : {}),
     };
   });
 };
@@ -1162,6 +1201,15 @@ app.get(operatorStatusPaths, async (req, res) => {
   if (requestUseCiRunnerMock) {
     const response: OperatorStatusResponse = {
       ...mockCiRunnerOperatorStatus,
+      fetchedAt: new Date().toISOString(),
+    };
+    res.json(response);
+    return;
+  }
+  // ?preview-sync=true: one `mirrord preview sync` preview, with the local machine that syncs code into it.
+  if (req.query.previewSyncMock === "true") {
+    const response: OperatorStatusResponse = {
+      ...mockPreviewSyncOperatorStatus,
       fetchedAt: new Date().toISOString(),
     };
     res.json(response);
@@ -1788,6 +1836,36 @@ const mockMultipleSessionsOperatorStatus: OperatorStatusResponse = {
     },
   ],
   fetchedAt: new Date().toISOString(),
+};
+
+const mockPreviewSyncOperatorStatus: OperatorStatusResponse = {
+  sessions: [],
+  sessionCount: 0,
+  kafkaTopics: [],
+  sqsQueues: [],
+  rmqQueues: [],
+  pgBranches: [],
+  previewSessions: [
+    {
+      name: "deployment-inventory-service-holiday-sale-fd276c44",
+      namespace: "shop",
+      key: "holiday-sale",
+      target: { kind: "Deployment", name: "inventory-service", container: "main" },
+      image: "",
+      ttlSecs: 3600,
+      phase: "Ready",
+      startedAt: "2026-12-17T11:25:25.854398Z",
+      owner: "ari",
+      sync: {
+        cliAttached: true,
+        generation: 14,
+        lastSyncedAt: "2026-12-17T11:32:00.463800Z",
+        appState: "running",
+        remotePaths: ["/app"],
+      },
+    },
+  ],
+  fetchedAt: "2026-12-17T11:36:41.701Z",
 };
 
 const mockCiRunnerOperatorStatus: OperatorStatusResponse = {

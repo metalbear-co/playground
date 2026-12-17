@@ -329,6 +329,15 @@ type PreviewSession = {
   podName?: string;
   failureMessage?: string;
   startedAt?: string;
+  owner?: string;
+  /** Set only for `mirrord preview sync` previews: the pod runs code synced from a local machine. */
+  sync?: {
+    cliAttached: boolean;
+    generation?: number;
+    lastSyncedAt?: string;
+    appState?: string;
+    remotePaths: string[];
+  };
 };
 
 type SqsEphemeralQueue = {
@@ -661,6 +670,9 @@ const ownerIdentity = (owner: { username?: string; hostname: string }) =>
 
 const sanitizeHostname = (hostname: string) =>
   hostname.replace(/[^a-zA-Z0-9]/g, "-").toLowerCase();
+
+/** Shown in place of the cluster user and hostname for a `mirrord preview sync` local machine. */
+const PREVIEW_SYNC_HOSTNAME = "mirrord preview sync";
 
 const isMirrordCiOwner = (owner: { username?: string; k8sUsername?: string; hostname?: string }) =>
   (owner.k8sUsername !== undefined && MIRRORD_CI_K8S_USERNAMES.has(owner.k8sUsername)) ||
@@ -1315,6 +1327,7 @@ export default function VisualizationPage() {
     searchParams.get("chat_splitting") === "true";
   const useDbBranchMock = searchParams.get("db_branch") === "true";
   const useCiRunnerMock = searchParams.get("ci-runner") === "true";
+  const usePreviewSyncMock = searchParams.get("preview-sync") === "true";
   const useMultipleSessionMock =
     searchParams.get("multiple_session") === "true";
   const useSharableVisualizationMock =
@@ -1753,15 +1766,33 @@ export default function VisualizationPage() {
     identity: string;
   };
 
+  // Owners of the local machines to draw: every regular local session, plus every
+  // `mirrord preview sync` session whose CLI is connected. A sync session has no operator
+  // session, so its owner comes from the preview. It gets the same Local Machine UI. When the
+  // owner already has a regular session, the two share that machine. When the sync CLI stops,
+  // its machine goes and the preview pod stays.
+  const localMachineOwners = useMemo(() => {
+    const owners: OperatorSession["owner"][] = localOperatorSessions.map((s) => s.owner);
+    for (const preview of previewSessions) {
+      if (!preview.sync?.cliAttached) continue;
+      const name = preview.owner ?? "unknown";
+      const known = owners.some(
+        (o) => o.username === name || o.k8sUsername?.split("@")[0] === name,
+      );
+      if (!known) owners.push({ username: name, k8sUsername: PREVIEW_SYNC_HOSTNAME, hostname: PREVIEW_SYNC_HOSTNAME });
+    }
+    return owners;
+  }, [localOperatorSessions, previewSessions]);
+
   const localMachineEntries = useMemo((): LocalMachineEntry[] => {
     const uniqueOwners = new Map<string, LocalMachineEntry>();
-    for (const session of localOperatorSessions) {
-      const identity = ownerIdentity(session.owner);
+    for (const owner of localMachineOwners) {
+      const identity = ownerIdentity(owner);
       if (!uniqueOwners.has(identity)) {
         uniqueOwners.set(identity, {
-          ownerName: session.owner.username,
-          k8sUsername: session.owner.k8sUsername,
-          hostname: session.owner.hostname,
+          ownerName: owner.username,
+          k8sUsername: owner.k8sUsername,
+          hostname: owner.hostname,
           identity,
         });
       }
@@ -1770,7 +1801,7 @@ export default function VisualizationPage() {
       return Array.from(uniqueOwners.values());
     }
     return [];
-  }, [localOperatorSessions]);
+  }, [localMachineOwners]);
 
   const hasDynamicLocalMachines = localMachineEntries.length > 1;
 
@@ -2548,7 +2579,8 @@ export default function VisualizationPage() {
   }, [temporalQueues]);
 
   const hasShopSessions = shopOperatorSessions.length > 0;
-  const hasLocalShopSessions = localOperatorSessions.length > 0;
+  /** True when a local machine is drawn: a regular local session or a connected preview sync CLI. */
+  const hasLocalShopSessions = localMachineOwners.length > 0;
 
   // Set of architecture node IDs whose deployment has been scaled down by a copy target.
   // These nodes should appear "ghosted" and incoming edges should be redirected to the agent.
@@ -3352,6 +3384,11 @@ export default function VisualizationPage() {
                 <p className={`text-[11px] font-medium ${phaseColor}`}>
                   {session.phase}{session.failureMessage ? ` — ${session.failureMessage}` : ""}
                 </p>
+                {session.sync && (
+                  <p className="text-[11px] text-slate-500">
+                    Runs synced code{session.sync.remotePaths.length > 0 ? ` in ${session.sync.remotePaths.join(", ")}` : ""}
+                  </p>
+                )}
               </div>
             ),
           },
@@ -3635,19 +3672,17 @@ export default function VisualizationPage() {
       nodes.push(...shiftedDynamicLocalZones);
     } else if (localZoneNode && hasLocalShopSessions) {
       // When a single session exists, append the owner's name to the zone label
-      const singleShopSession = !hasDynamicLocalMachines
-        ? localOperatorSessions[0]
-        : undefined;
+      const singleOwner = !hasDynamicLocalMachines ? localMachineOwners[0] : undefined;
       const shifted = {
         ...localZoneNode,
         position: {
           ...localZoneNode.position,
           y: localZoneNode.position.y + localYShift,
         },
-        ...(singleShopSession && {
+        ...(singleOwner && {
           data: {
             ...localZoneNode.data,
-            label: `Local Machine – ${singleShopSession.owner.username}`,
+            label: `Local Machine – ${singleOwner.username}`,
           },
         }),
       };
@@ -3659,15 +3694,15 @@ export default function VisualizationPage() {
     // Resolve owner info for single-session local-process node
     const singleSessionOwner = (() => {
       if (hasDynamicLocalMachines) return undefined;
-      const session = localOperatorSessions[0];
-      if (!session) return undefined;
-      return formatMirrordOwnerLabel(session.owner);
+      const owner = localMachineOwners[0];
+      if (!owner) return undefined;
+      return formatMirrordOwnerLabel(owner);
     })();
     const singleSessionIsCiRunner = (() => {
       if (hasDynamicLocalMachines) return false;
-      const session = localOperatorSessions[0];
-      if (!session) return false;
-      return isMirrordCiOwner(session.owner);
+      const owner = localMachineOwners[0];
+      if (!owner) return false;
+      return isMirrordCiOwner(owner);
     })();
 
     const shiftedArchNodes = visibleArchitectureNodes
@@ -3741,7 +3776,7 @@ export default function VisualizationPage() {
     }
     nodes.push(...ciRunnerNodes);
     return nodes;
-  }, [visibleArchitectureNodes, dynamicAgentNodes, dynamicClusterZoneNode, githubZoneNode, localYShift, kafkaTopicNodes, sqsQueueNodes, rmqQueueNodes, temporalQueueNodes, pgBranchNodes, previewSessionNodes, previewSessionZoneNodes, hasDynamicLocalMachines, hasLocalShopSessions, dynamicLocalMachineNodes, dynamicLocalZoneNodes, scaleDownTargets, sortedAgentGroups, localOperatorSessions, ciRunnerNodes]);
+  }, [visibleArchitectureNodes, dynamicAgentNodes, dynamicClusterZoneNode, githubZoneNode, localYShift, kafkaTopicNodes, sqsQueueNodes, rmqQueueNodes, temporalQueueNodes, pgBranchNodes, previewSessionNodes, previewSessionZoneNodes, hasDynamicLocalMachines, hasLocalShopSessions, dynamicLocalMachineNodes, dynamicLocalZoneNodes, scaleDownTargets, sortedAgentGroups, localMachineOwners, ciRunnerNodes]);
 
   const snapshotBaseUrl = useMemo(() => {
     const base =
@@ -3753,6 +3788,7 @@ export default function VisualizationPage() {
     const params = new URLSearchParams();
     if (useMultipleSessionMock) params.set("multipleSessionMock", "true");
     else if (useCiRunnerMock) params.set("ciRunnerMock", "true");
+    else if (usePreviewSyncMock) params.set("previewSyncMock", "true");
     else if (useQueueSplittingMock) params.set("queueSplittingMock", "true");
     else if (useChatSplittingMock) params.set("chatSplittingMock", "true");
     else if (useSharableVisualizationMock)
@@ -3764,6 +3800,7 @@ export default function VisualizationPage() {
     useQueueSplittingMock,
     useChatSplittingMock,
     useCiRunnerMock,
+    usePreviewSyncMock,
     useDbBranchMock,
     useMultipleSessionMock,
     useSharableVisualizationMock,
@@ -3793,6 +3830,7 @@ export default function VisualizationPage() {
         if (options?.forceRefresh) params.set("refresh", "1");
         if (useMultipleSessionMock) params.set("multipleSessionMock", "true");
         else if (useCiRunnerMock) params.set("ciRunnerMock", "true");
+        else if (usePreviewSyncMock) params.set("previewSyncMock", "true");
         else if (useQueueSplittingMock) params.set("queueSplittingMock", "true");
         else if (useChatSplittingMock) params.set("chatSplittingMock", "true");
         else if (useSharableVisualizationMock)
@@ -3830,6 +3868,7 @@ export default function VisualizationPage() {
       snapshotUrl,
       useMultipleSessionMock,
       useCiRunnerMock,
+      usePreviewSyncMock,
       useQueueSplittingMock,
       useChatSplittingMock,
       useSharableVisualizationMock,
