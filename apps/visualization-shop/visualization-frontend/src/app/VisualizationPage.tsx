@@ -329,6 +329,15 @@ type PreviewSession = {
   podName?: string;
   failureMessage?: string;
   startedAt?: string;
+  owner?: string;
+  /** Set only for `mirrord preview sync` previews: the pod runs code synced from a local machine. */
+  sync?: {
+    cliAttached: boolean;
+    generation?: number;
+    lastSyncedAt?: string;
+    appState?: string;
+    remotePaths: string[];
+  };
 };
 
 type SqsEphemeralQueue = {
@@ -661,6 +670,10 @@ const ownerIdentity = (owner: { username?: string; hostname: string }) =>
 
 const sanitizeHostname = (hostname: string) =>
   hostname.replace(/[^a-zA-Z0-9]/g, "-").toLowerCase();
+
+/** Node id of the local machine that syncs code into a `mirrord preview sync` preview pod. */
+const previewSyncSourceNodeId = (session: PreviewSession) =>
+  `sync-local-${sanitizeHostname(session.name)}`;
 
 const isMirrordCiOwner = (owner: { username?: string; k8sUsername?: string; hostname?: string }) =>
   (owner.k8sUsername !== undefined && MIRRORD_CI_K8S_USERNAMES.has(owner.k8sUsername)) ||
@@ -1043,10 +1056,12 @@ const MirrordNode = ({ id, data }: NodeProps<MirrordNodeType>) => {
   const isDynamicPgBranch = id.startsWith("pg-branch-");
   const isDynamicPreview = id.startsWith("preview-");
   const isDynamicCiRunner = id.startsWith("ci-runner-");
-  const useHighlightBorder = data.highlight || isDynamicAgent || isDynamicKafkaTopic || isDynamicSqsQueue || isDynamicRmqQueue || isDynamicLocal || isDynamicLayer || isDynamicPgBranch || isDynamicPreview || isDynamicCiRunner;
+  /** Local machine that runs `mirrord preview sync` and sends code to a preview pod. */
+  const isPreviewSyncSource = id.startsWith("sync-local-");
+  const useHighlightBorder = data.highlight || isDynamicAgent || isDynamicKafkaTopic || isDynamicSqsQueue || isDynamicRmqQueue || isDynamicLocal || isDynamicLayer || isDynamicPgBranch || isDynamicPreview || isDynamicCiRunner || isPreviewSyncSource;
   const isOperator = id === "mirrord-operator";
   /** Static `local-process` or per-session `dynamic-local-*` — styled blue like the Local Machine zone. */
-  const isLocalProcess = id === "local-process" || id.startsWith("dynamic-local-");
+  const isLocalProcess = id === "local-process" || id.startsWith("dynamic-local-") || isPreviewSyncSource;
   const isCiRunnerNode = (isDynamicAgent || isLocalProcess) && data.ciRunner === true;
   /** Kafka / SQS / RabbitMQ split-queue topics — same border as infrastructure (not a separate legend color). */
   const isQueueStreamSplitNode =
@@ -1186,6 +1201,9 @@ const MirrordNode = ({ id, data }: NodeProps<MirrordNodeType>) => {
           <Handle type="source" position={Position.Top} id={`${id}-source-top`} style={handleStyle} />
         </>
       )}
+      {isPreviewSyncSource && (
+        <Handle type="source" position={Position.Right} id={`${id}-source-right`} style={handleStyle} />
+      )}
       {isDynamicCiRunner && (
         <>
           <Handle type="target" position={Position.Left} id={`${id}-target-left`} style={handleStyle} />
@@ -1194,7 +1212,7 @@ const MirrordNode = ({ id, data }: NodeProps<MirrordNodeType>) => {
           <Handle type="source" position={Position.Top} id={`${id}-source-top`} style={handleStyle} />
         </>
       )}
-      {(isDynamicAgent || isDynamicKafkaTopic || isDynamicSqsQueue || isDynamicRmqQueue || isDynamicLocal || isDynamicLayer || isDynamicPgBranch || isDynamicPreview || isDynamicCiRunner || data.focusedCombined) ? (
+      {(isDynamicAgent || isDynamicKafkaTopic || isDynamicSqsQueue || isDynamicRmqQueue || isDynamicLocal || isDynamicLayer || isDynamicPgBranch || isDynamicPreview || isDynamicCiRunner || isPreviewSyncSource || data.focusedCombined) ? (
         data.label
       ) : isOperator ? (
         <div className="flex items-center gap-2 text-left">
@@ -1315,6 +1333,7 @@ export default function VisualizationPage() {
     searchParams.get("chat_splitting") === "true";
   const useDbBranchMock = searchParams.get("db_branch") === "true";
   const useCiRunnerMock = searchParams.get("ci-runner") === "true";
+  const usePreviewSyncMock = searchParams.get("preview-sync") === "true";
   const useMultipleSessionMock =
     searchParams.get("multiple_session") === "true";
   const useSharableVisualizationMock =
@@ -3352,6 +3371,11 @@ export default function VisualizationPage() {
                 <p className={`text-[11px] font-medium ${phaseColor}`}>
                   {session.phase}{session.failureMessage ? ` — ${session.failureMessage}` : ""}
                 </p>
+                {session.sync && (
+                  <p className="text-[11px] text-slate-500">
+                    Runs synced code{session.sync.remotePaths.length > 0 ? ` in ${session.sync.remotePaths.join(", ")}` : ""}
+                  </p>
+                )}
               </div>
             ),
           },
@@ -3375,6 +3399,98 @@ export default function VisualizationPage() {
 
     return nodes;
   }, [previewSessions, dynamicNodePositions]);
+
+  // One local machine node for each `mirrord preview sync` preview. It sits outside the cluster,
+  // on the row of its preview pod (below the CI runner column, which stacks upward).
+  const previewSyncSourceNodes = useMemo((): Node<NodeData>[] => {
+    const palette = groupPalette.mirrord;
+    const nodes: Node<NodeData>[] = [];
+    for (const session of previewSessions) {
+      if (!session.sync) continue;
+      const nodeId = previewSyncSourceNodeId(session);
+      const podPosition = previewSessionNodes.find(
+        (n) => n.id === `preview-${sanitizeHostname(session.name)}`,
+      )?.position;
+      const position = dynamicNodePositions.get(nodeId) ?? {
+        x: GITHUB_COLUMN_X,
+        y: podPosition?.y ?? operatorBasePosition.y,
+      };
+      const { cliAttached, generation } = session.sync;
+      nodes.push({
+        id: nodeId,
+        type: "mirrord",
+        data: {
+          group: "mirrord" as const,
+          label: (
+            <div className="flex flex-col gap-1 text-left">
+              <span className="text-sm font-bold text-slate-900">
+                Local machine{session.owner ? ` – ${session.owner}` : ""}
+              </span>
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                mirrord preview sync
+              </span>
+              <p className="text-[11px] text-slate-500">
+                Local code for {session.target.name}
+              </p>
+              <p className={`text-[11px] font-medium ${cliAttached ? "text-green-600" : "text-slate-500"}`}>
+                {cliAttached ? "CLI connected" : "CLI stopped, preview still runs"}
+                {generation !== undefined ? ` · ${generation} ${generation === 1 ? "sync" : "syncs"}` : ""}
+              </p>
+            </div>
+          ),
+        },
+        position,
+        style: {
+          borderRadius: 18,
+          backgroundColor: "transparent",
+          color: palette.text,
+          boxShadow: "0px 30px 60px rgba(59,130,246,0.25)",
+          width: nodeWidth,
+          opacity: cliAttached ? 1 : 0.6,
+          zIndex: 10,
+        },
+        sourcePosition: Position.Right,
+        targetPosition: Position.Left,
+        connectable: false,
+        draggable: true,
+        selectable: true,
+      });
+    }
+    return nodes;
+  }, [previewSessions, previewSessionNodes, dynamicNodePositions]);
+
+  // Local machine → preview pod. Animated only while the sync CLI is connected.
+  const previewSyncEdges = useMemo((): Edge[] => {
+    const edges: Edge[] = [];
+    for (const session of previewSessions) {
+      if (!session.sync) continue;
+      const sourceId = previewSyncSourceNodeId(session);
+      const targetId = `preview-${sanitizeHostname(session.name)}`;
+      const { cliAttached } = session.sync;
+      edges.push({
+        id: `${sourceId}-to-preview`,
+        source: sourceId,
+        target: targetId,
+        label: cliAttached ? "Code sync" : "Code sync (stopped)",
+        type: "bezier",
+        sourceHandle: `${sourceId}-source-right`,
+        targetHandle: `${targetId}-target-left`,
+        animated: cliAttached,
+        markerEnd: { type: MarkerType.ArrowClosed, width: 24, height: 24 },
+        style: {
+          stroke: cliAttached ? "#3B82F6" : "#94A3B8",
+          strokeWidth: 2.75,
+          strokeDasharray: intentStyles.mirrored.dash,
+        },
+        labelBgPadding: [6, 3] as [number, number],
+        labelBgBorderRadius: 10,
+        labelShowBg: true,
+        labelBgStyle: { fill: "#FFFFFF" },
+        labelStyle: { fontSize: 12, fontWeight: 600, fill: "#0F172A" },
+      });
+    }
+    return edges;
+  }, [previewSessions]);
 
   // Build zone overlay nodes for preview session groups (sessions sharing the same key).
   const previewSessionZoneNodes = useMemo((): ClusterZoneNode[] => {
@@ -3552,8 +3668,8 @@ export default function VisualizationPage() {
       if (scaleDownTargets.has(edge.source)) continue;
       staticEdges.push(edge);
     }
-    return [...staticEdges, ...dynamicEdges, ...kafkaTopicEdges, ...sqsQueueEdges, ...rmqQueueEdges, ...temporalQueueEdges, ...dynamicLocalEdges, ...pgBranchEdges, ...previewSessionEdges, ...ciRunnerEdges];
-  }, [baseEdges, dynamicEdges, kafkaTopicEdges, sqsQueueEdges, rmqQueueEdges, temporalQueueEdges, dynamicLocalEdges, pgBranchEdges, previewSessionEdges, ciRunnerEdges, hasLocalShopSessions, kafkaReplacedEdges, sqsReplacedEdges, rmqReplacedEdges, temporalReplacedEdges, hasDynamicLocalMachines, scaleDownTargets]);
+    return [...staticEdges, ...dynamicEdges, ...kafkaTopicEdges, ...sqsQueueEdges, ...rmqQueueEdges, ...temporalQueueEdges, ...dynamicLocalEdges, ...pgBranchEdges, ...previewSessionEdges, ...previewSyncEdges, ...ciRunnerEdges];
+  }, [previewSyncEdges, baseEdges, dynamicEdges, kafkaTopicEdges, sqsQueueEdges, rmqQueueEdges, temporalQueueEdges, dynamicLocalEdges, pgBranchEdges, previewSessionEdges, ciRunnerEdges, hasLocalShopSessions, kafkaReplacedEdges, sqsReplacedEdges, rmqReplacedEdges, temporalReplacedEdges, hasDynamicLocalMachines, scaleDownTargets]);
 
   // Recompute the cluster zone overlay to encompass dynamic agent nodes.
   const dynamicClusterZoneNode = useMemo(() => {
@@ -3740,8 +3856,9 @@ export default function VisualizationPage() {
       nodes.push(...shiftedDynamicLocalNodes);
     }
     nodes.push(...ciRunnerNodes);
+    nodes.push(...previewSyncSourceNodes);
     return nodes;
-  }, [visibleArchitectureNodes, dynamicAgentNodes, dynamicClusterZoneNode, githubZoneNode, localYShift, kafkaTopicNodes, sqsQueueNodes, rmqQueueNodes, temporalQueueNodes, pgBranchNodes, previewSessionNodes, previewSessionZoneNodes, hasDynamicLocalMachines, hasLocalShopSessions, dynamicLocalMachineNodes, dynamicLocalZoneNodes, scaleDownTargets, sortedAgentGroups, localOperatorSessions, ciRunnerNodes]);
+  }, [previewSyncSourceNodes, visibleArchitectureNodes, dynamicAgentNodes, dynamicClusterZoneNode, githubZoneNode, localYShift, kafkaTopicNodes, sqsQueueNodes, rmqQueueNodes, temporalQueueNodes, pgBranchNodes, previewSessionNodes, previewSessionZoneNodes, hasDynamicLocalMachines, hasLocalShopSessions, dynamicLocalMachineNodes, dynamicLocalZoneNodes, scaleDownTargets, sortedAgentGroups, localOperatorSessions, ciRunnerNodes]);
 
   const snapshotBaseUrl = useMemo(() => {
     const base =
@@ -3753,6 +3870,7 @@ export default function VisualizationPage() {
     const params = new URLSearchParams();
     if (useMultipleSessionMock) params.set("multipleSessionMock", "true");
     else if (useCiRunnerMock) params.set("ciRunnerMock", "true");
+    else if (usePreviewSyncMock) params.set("previewSyncMock", "true");
     else if (useQueueSplittingMock) params.set("queueSplittingMock", "true");
     else if (useChatSplittingMock) params.set("chatSplittingMock", "true");
     else if (useSharableVisualizationMock)
@@ -3764,6 +3882,7 @@ export default function VisualizationPage() {
     useQueueSplittingMock,
     useChatSplittingMock,
     useCiRunnerMock,
+    usePreviewSyncMock,
     useDbBranchMock,
     useMultipleSessionMock,
     useSharableVisualizationMock,
@@ -3793,6 +3912,7 @@ export default function VisualizationPage() {
         if (options?.forceRefresh) params.set("refresh", "1");
         if (useMultipleSessionMock) params.set("multipleSessionMock", "true");
         else if (useCiRunnerMock) params.set("ciRunnerMock", "true");
+        else if (usePreviewSyncMock) params.set("previewSyncMock", "true");
         else if (useQueueSplittingMock) params.set("queueSplittingMock", "true");
         else if (useChatSplittingMock) params.set("chatSplittingMock", "true");
         else if (useSharableVisualizationMock)
@@ -3830,6 +3950,7 @@ export default function VisualizationPage() {
       snapshotUrl,
       useMultipleSessionMock,
       useCiRunnerMock,
+      usePreviewSyncMock,
       useQueueSplittingMock,
       useChatSplittingMock,
       useSharableVisualizationMock,
@@ -3959,7 +4080,7 @@ export default function VisualizationPage() {
         if ("id" in change && change.id.startsWith("zone-")) continue;
         const isDynamic =
           "id" in change &&
-          (change.id.startsWith("agent-") || change.id.startsWith("kafka-topic-") || change.id.startsWith("kafka-deployed-topic-") || change.id.startsWith("sqs-queue-") || change.id.startsWith("sqs-deployed-queue-") || change.id.startsWith("rmq-queue-") || change.id.startsWith("rmq-deployed-queue-") || change.id.startsWith("dynamic-local-") || change.id.startsWith("dynamic-layer-") || change.id.startsWith("pg-branch-") || change.id.startsWith("preview-") || change.id.startsWith("ci-runner-"));
+          (change.id.startsWith("agent-") || change.id.startsWith("kafka-topic-") || change.id.startsWith("kafka-deployed-topic-") || change.id.startsWith("sqs-queue-") || change.id.startsWith("sqs-deployed-queue-") || change.id.startsWith("rmq-queue-") || change.id.startsWith("rmq-deployed-queue-") || change.id.startsWith("dynamic-local-") || change.id.startsWith("dynamic-layer-") || change.id.startsWith("pg-branch-") || change.id.startsWith("preview-") || change.id.startsWith("ci-runner-") || change.id.startsWith("sync-local-"));
         if (
           isDynamic &&
           change.type === "position" &&
