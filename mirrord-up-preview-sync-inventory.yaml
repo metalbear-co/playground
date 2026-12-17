@@ -1,0 +1,23 @@
+# Preview inventory-service from local code, with no image build and no pod spec changes.
+# Run from the playground repo root:
+#   mirrord preview sync -f mirrord-up-preview-sync-inventory.yaml --watch -k <key>
+#   mirrord preview down -f mirrord-up-preview-sync-inventory.yaml -k <key>
+# To see the change in the shop, send `baggage: mirrord-session=<key>` (mirrord browser extension).
+services:
+  inventory-service:
+    target:
+      namespace: shop
+      path: deployment/inventory-service
+    run:
+      command: ["npm", "--prefix", "apps/shop/inventory-service", "run", "dev"]
+    sync:
+      files:
+        - local: apps/shop/inventory-service
+          remote: /app
+      prepare:
+        command: ["npm", "ci", "--include=dev", "--omit=optional"]
+        directory: /app
+        triggered_by: ["apps/shop/inventory-service/package-lock.json"]
+      run:
+        command: ["npx", "tsx", "watch", "src/index.ts"]
+        directory: /app
