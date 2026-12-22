@@ -183,7 +183,7 @@ export default function Home() {
         {/* MetalMart V2 announcement banner */}
         <div
           data-testid="v2-banner"
-          className="w-full bg-[#6a4ff5] px-6 py-4 text-center text-lg font-bold text-white sm:text-xl"
+          className="relative z-30 w-full bg-[#6a4ff5] px-6 py-4 text-center text-lg font-bold text-white sm:text-xl"
         >
           MetalMart V2 is here!
         </div>
