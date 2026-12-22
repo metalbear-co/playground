@@ -13,7 +13,7 @@ spec:
     spec:
       containers:
         - name: main
-          image: ghcr.io/metalbear-co/playground-metal-mart-frontend:67368d70d47c7909f625a5f3c563519ae1bcd3bd
+          image: ghcr.io/metalbear-co/playground-metal-mart-frontend:2629dea56611360a49c6af065fd95485b9ba903a
           imagePullPolicy: Always
           env:
             - name: PORT
