@@ -8,6 +8,9 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,
   },
+  // `next dev` run under mirrord serves pages requested through the cluster's
+  // hostnames, so its dev assets and HMR socket must accept them as origins.
+  allowedDevOrigins: ["playground.metalbear.dev", "**.playground.metalbear.dev"],
   async rewrites() {
     return [
       // Internal cloud agents dashboard is a static file in public/; serve it
