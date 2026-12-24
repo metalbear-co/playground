@@ -39,7 +39,9 @@ in the `mirrord` namespace:
 | Secret | Data key | Used by |
 |---|---|---|
 | `mirrord-operator-cloud-api-key` | `apiKey` | `cloud.apiKey.keyRef` (operator authentication) |
-| `aws-credentials` | `aws-access-key-id`, `aws-secret-access-key` | `operator.extraEnv` (SQS splitting) |
+
+SQS splitting needs no Secret: the operator's service account token is exchanged for the
+`playground-sqs` AWS role (`environments/playground` in `metalbear-co/infra`).
 
 To rotate the cloud API key, create a new key in the mirrord dashboard, replace
 the Secret's `apiKey` value, and let the operator pick it up. Write the key with

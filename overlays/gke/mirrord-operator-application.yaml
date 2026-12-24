@@ -9,7 +9,6 @@
 # in the `mirrord` namespace and are created out of band:
 #   mirrord-operator-cloud-api-key  (data key `apiKey`)   -> cloud.apiKey.keyRef
 #   mirrord-operator-license        (OPERATOR_LICENSE_KEY) -> license.keyRef
-#   aws-credentials                                       -> operator.extraEnv
 #
 # There is deliberately no `resources-finalizer.argocd.argoproj.io` finalizer:
 # deleting this Application must leave the operator running, never cascade.
@@ -139,19 +138,23 @@ spec:
           shareIngress:
             # Must match shareIngress.shareDomain on the mirrord-share-ingress Application.
             shareDomain: preview.playground.metalbear.dev
-          # SQS splitting credentials.
+          # SQS splitting signs in to AWS with the operator's service account token, so no
+          # access key is stored. The role is in metalbear-co/infra, environments/playground.
           extraEnv:
             AWS_REGION: us-east-1
-            AWS_ACCESS_KEY_ID:
-              valueFrom:
-                secretKeyRef:
-                  name: aws-credentials
-                  key: aws-access-key-id
-            AWS_SECRET_ACCESS_KEY:
-              valueFrom:
-                secretKeyRef:
-                  name: aws-credentials
-                  key: aws-secret-access-key
+            AWS_ROLE_ARN: arn:aws:iam::526936346962:role/playground-sqs
+            AWS_WEB_IDENTITY_TOKEN_FILE: /var/run/secrets/aws/token
+          extraVolumes:
+            - name: aws-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: sts.amazonaws.com
+                      path: token
+          extraVolumeMounts:
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
+              readOnly: true
 
         agent:
           injectHeaders: true
