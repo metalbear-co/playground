@@ -14,6 +14,14 @@ if (dbUrl && !/:\d+\/.+$/.test(dbUrl)) {
 
 const pool = new Pool({ connectionString: dbUrl });
 
+const TEAMWORK_TEE_PRODUCT_ID = 2;
+// Cloudinary public IDs of the teamwork tee, front then back.
+const TEAMWORK_TEE_IMAGE_IDS = [
+  "team_Work_makes_the_Dream_Work_-_front_w5qdnb",
+  "team_work_makes_the_dream_work_-_back_onanux",
+];
+const MISSING_TEAMWORK_TEE_IMAGE_ID = "Metal Mart/samples/mirrord-hoodie-front";
+
 // Reviews live in ScyllaDB and everything else in Postgres. The driver connects on first use,
 // so the service starts and serves products even when ScyllaDB is absent or unreachable.
 const scylla = process.env.SCYLLA_HOST
@@ -63,6 +71,23 @@ async function initDb() {
       UPDATE products SET image_urls = jsonb_build_array(image_url)
       WHERE (image_urls IS NULL OR image_urls = '[]'::jsonb) AND image_url IS NOT NULL
     `);
+    // Some catalogues hold the teamwork tee with an empty front image and a Cloudinary public ID
+    // that has no asset. The WHERE clause matches only those two values, so a row that someone
+    // edited on purpose stays as it is, and a repaired row is not written again.
+    await client.query(
+      `
+      UPDATE products
+      SET image_urls = $1::jsonb, image_url = NULLIF(image_url, $2)
+      WHERE id = $3
+        AND (image_urls @> '[""]'::jsonb OR image_urls @> $4::jsonb OR image_url = $2)
+    `,
+      [
+        JSON.stringify(TEAMWORK_TEE_IMAGE_IDS),
+        MISSING_TEAMWORK_TEE_IMAGE_ID,
+        TEAMWORK_TEE_PRODUCT_ID,
+        JSON.stringify([MISSING_TEAMWORK_TEE_IMAGE_ID]),
+      ]
+    );
   } finally {
     client.release();
   }
