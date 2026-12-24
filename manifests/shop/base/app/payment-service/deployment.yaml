@@ -11,6 +11,7 @@ spec:
       labels:
         app: payment-service
     spec:
+      serviceAccountName: payment-service
       containers:
         - name: main
           image: ghcr.io/metalbear-co/playground-payment-service:latest
@@ -22,6 +23,10 @@ spec:
               value: "https://sqs.us-east-1.amazonaws.com/526936346962/payments"
             - name: AWS_REGION
               value: "us-east-1"
+            - name: AWS_ROLE_ARN
+              value: "arn:aws:iam::526936346962:role/playground-payment-service"
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/aws/token
             - name: RECEIPT_SERVICE_URL
               value: "http://receipt-service"
           ports:
@@ -44,3 +49,14 @@ spec:
             requests:
               cpu: 100m
               memory: 100Mi
+          volumeMounts:
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
+              readOnly: true
+      volumes:
+        - name: aws-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: sts.amazonaws.com
+                  path: token
