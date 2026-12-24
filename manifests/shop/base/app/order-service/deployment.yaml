@@ -28,7 +28,7 @@ spec:
             - name: AWS_REGION
               value: "us-east-1"
             - name: AWS_ROLE_ARN
-              value: "arn:aws:iam::526936346962:role/playground-sqs"
+              value: "arn:aws:iam::526936346962:role/playground-order-service"
             - name: AWS_WEB_IDENTITY_TOKEN_FILE
               value: /var/run/secrets/aws/token
             - name: KAFKA_ADDRESS
