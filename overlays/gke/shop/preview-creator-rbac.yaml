@@ -1,0 +1,29 @@
+# The mirrord operator only lets a preview use the Secrets that its creator may `get`, and it
+# needs that grant from Kubernetes RBAC: a read that comes only from GKE IAM stops passing when
+# the operator restarts. The preview workflows create previews as the GitHub Actions deployer,
+# so it needs `get` on every Secret the shop's pods read. Add a Secret here when a shop workload
+# starts to use it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mirrord-preview-creator
+  namespace: shop
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["cloud-agents", "aws-credentials"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mirrord-preview-creator
+  namespace: shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mirrord-preview-creator
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: github-gke-deployer@playground-383912.iam.gserviceaccount.com

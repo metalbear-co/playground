@@ -5,3 +5,4 @@ resources:
   - healthcheckpolicy.yaml
   - mirrord-policy.yaml
   - mirrord-ci-rbac.yaml
+  - preview-creator-rbac.yaml
