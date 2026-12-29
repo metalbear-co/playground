@@ -434,7 +434,9 @@ Rules:
   still call the endpoint with `"status":"failed"` and a short `"message"` (under 300
   characters) so the dashboard row shows Failed instead of spinning.
 - Optional mid-run progress: `"status":"running"` with a short `"message"`, for example
-  `PR opened, waiting for preview`. The dashboard shows the message on the row.
+  `PR opened, waiting for preview`. The dashboard shows the message on the row. Send
+  `pr_url` with that report as soon as the PR exists: the server keeps it, and the boards
+  show the PR link right away instead of only after the preview is up.
 
 Do not curl this endpoint with a `baggage` header; it must reach the main shop pod.
 
