@@ -159,6 +159,11 @@ services:
     target: { path: deployment/order-service, namespace: shop }
     http_filter:
       header_filter: 'baggage:\s*[^\n]*\bmirrord-session={{ key }}\b'
+    env:
+      # The cloud session carries its own sandbox AWS keys. The AWS SDK prefers them over the
+      # pod's AWS_ROLE_ARN / AWS_WEB_IDENTITY_TOKEN_FILE, and SQS then answers
+      # InvalidClientTokenId. Required for every service that uses the AWS SDK (order, payment).
+      unset: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"]
     run:
       command: ["npm", "--prefix", "apps/shop/order-service", "run", "dev"]
   chat-service:
@@ -193,7 +198,10 @@ services:
 
    Before starting, check the file once more: every service has its own local port
    (`grep -n 'PORT\|port_mapping\|-p' mirrord-up-<id>.yaml`), every `port_mapping` is
-   `[[local, remote]]`, and no two services share a local port.
+   `[[local, remote]]`, no two services share a local port, and every service that uses the
+   AWS SDK (order-service, payment-service) has the `env.unset` for the AWS keys
+   (`grep -n 'unset' mirrord-up-<id>.yaml`). Without it the first order check fails with
+   `InvalidClientTokenId` and the run needs a second `mirrord up` session, which costs minutes.
 
    After writing the file, **show it in the session**: `cat mirrord-up-<id>.yaml`, then
    send it to the user with `SendUserFile` (status `proactive`) so they can review the
@@ -248,9 +256,13 @@ services:
    response body in the session (`echo "--- <service> <with/without header>"; curl -s -i …`).
    First record the baseline: the same request **without** the header must still show old
    behaviour.
-   - **Order**: `POST $BASE/api/orders` body
-     `{"items":[{"productId":1,"quantity":1}],"total_cents":499,"customer_email":"preview-verification-bot@metalbear.dev"}`;
-     confirm the changed field.
+   - **Order**: pick a product that is in stock first (verification orders consume stock;
+     product 1 is often sold out):
+     `PID=$(curl -s $BASE/api/products | jq '[.[] | select(.stock >= 3)][0].id')`, then
+     `POST $BASE/api/orders` body
+     `{"items":[{"productId":<PID>,"quantity":1}],"total_cents":499,"customer_email":"preview-verification-bot@metalbear.dev"}`;
+     confirm the changed field. An `Insufficient stock` answer is a sold-out product, not
+     a failed check: pick another product and send the request again.
    - **Chat**: `POST $BASE/api/chat/messages`
      `{"conversationId":"<id>-<TS>","sender":"customer","text":"hello","customerName":"agent"}`,
      wait a few seconds, `GET $BASE/api/chat/conversations/<id>-<TS>/messages`, confirm
@@ -262,7 +274,10 @@ services:
    `grep -n "Order request\|GET / \|hello\|mirrord-session" $LOG` and print the matching
    lines in the session (each service logs its requests).
 5. If any check is red, report it (❌ plus the response), PushNotification, and **stop:
-   no PR**.
+   no PR**. Exception: `{"error":"The security token included in the request is invalid."}`
+   (`InvalidClientTokenId` in the order-service log) means the sandbox AWS keys were not
+   unset for that service (see the example above). Fix the yaml and retry that service under
+   a new key as Step 3.2 describes; it is not a failure of the change.
 6. Make the full log visible: `cat $LOG` once more (the complete session so far; the
    session keeps running), then copy it next to the screenshot **with secrets redacted** (the daemon
    prints a Web UI `token=`/`x-auth-token:` and order-service logs the signed JWT):
