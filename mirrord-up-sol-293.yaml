@@ -8,8 +8,20 @@ services:
     target: { path: deployment/order-service, namespace: shop }
     http_filter:
       header_filter: 'baggage:\s*[^\n]*\bmirrord-session={{ key }}\b'
+    env:
+      override:
+        PORT: "8085"                     # distinct local port
+      # The cloud session has its own (sandbox) AWS credentials in the environment. The AWS SDK
+      # prefers them over the pod's web-identity token, so SQS answers InvalidClientTokenId.
+      # Drop them so order-service signs in with the pod's AWS_ROLE_ARN / AWS_WEB_IDENTITY_TOKEN_FILE.
+      unset: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"]
+    config_patch:
+      feature:
+        network:
+          incoming:
+            port_mapping: [[8085, 80]]   # [local, remote]: steal target port 80 into local 8085
     run:
-      command: ["npm", "--prefix", "apps/shop/order-service", "run", "dev"]   # local port 80 (container port 80)
+      command: ["npm", "--prefix", "apps/shop/order-service", "run", "dev"]
 
   chat-service:
     target: { path: deployment/chat-service, namespace: shop }
