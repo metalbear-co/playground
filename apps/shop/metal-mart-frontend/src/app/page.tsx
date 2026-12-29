@@ -10,6 +10,18 @@ import { getPrimaryImageUrl, type Product } from "@/lib/product";
 
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
+/** SOL-294: red promo banner shown at the top of the home page. */
+function PromoBanner() {
+  return (
+    <div
+      role="status"
+      className="w-full bg-red-600 px-4 py-3 text-center text-sm font-semibold text-white sm:text-base"
+    >
+      Check out our new t-shirts!
+    </div>
+  );
+}
+
 function ProductTile({
   product,
   variant,
@@ -152,6 +164,7 @@ export default function Home() {
     return (
       <div className="flex min-h-screen flex-col bg-white">
         <Header showSubtitle />
+        <PromoBanner />
         <main className="flex flex-1 items-center justify-center p-8">
           <LoadingSpinner />
         </main>
@@ -163,6 +176,7 @@ export default function Home() {
     return (
       <div className="flex min-h-screen flex-col bg-white">
         <Header showSubtitle />
+        <PromoBanner />
         <main className="flex flex-1 items-center justify-center p-8">
           <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-600">
             Error: {error}
@@ -179,6 +193,7 @@ export default function Home() {
   return (
     <div className="flex min-h-screen flex-col bg-white">
       <Header showSubtitle />
+      <PromoBanner />
       <main className="flex flex-1 flex-col">
         {/* Bento product grid */}
         <section className="flex-1 px-6 py-12">
