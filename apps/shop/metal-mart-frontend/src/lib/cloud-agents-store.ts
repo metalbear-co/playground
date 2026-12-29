@@ -212,6 +212,8 @@ export type TicketRecord = {
   session_url?: string;
   url?: string;
   pr_url?: string;
+  /** The GitHub Actions run that builds this PR's preview environment (github.com/<owner>/<repo>/actions/runs/<id>). */
+  workflow_url?: string;
   message?: string;
   received_at: string;
 };

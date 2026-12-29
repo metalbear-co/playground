@@ -11,7 +11,7 @@
  * `source` names the board: "cloud-agents-dashboard" (the default, so the Cloud
  * Agents dashboard and its agents send nothing) or "software-factory".
  *
- *   POST {ticket, run_id?, source?, title?, url?, pr_url?, status?, stage?, key?, checks?, evidence?, log?, diff?, mirrord_up?, message?}
+ *   POST {ticket, run_id?, source?, title?, url?, pr_url?, workflow_url?, status?, stage?, key?, checks?, evidence?, log?, diff?, mirrord_up?, message?}
  *        Authorization: Bearer <CLOUD_AGENTS_CALLBACK_TOKEN>
  *        The board comes from the run id when the server started that run, else
  *        from `source`. A report with a run_id that is not the ticket's current
@@ -21,6 +21,11 @@
  *        column and is stored for Software Factory runs only. A report without
  *        it keeps the record's stage; a "done" report without it means the PR is
  *        open (stage "pr").
+ *        workflow_url is the GitHub Actions run that builds the PR's preview
+ *        environment (https://github.com/<owner>/<repo>/actions/runs/<id>), shown
+ *        as the "Open workflow run" card next to the PR on the boards, so a
+ *        presenter can watch the preview build. A report without it keeps the
+ *        record's value.
  *        key is the run's mirrord session key, shown on the Software Factory
  *        card; stored for Software Factory runs only. A report without it
  *        keeps the record's key.
@@ -93,6 +98,13 @@ function httpsUrl(raw: unknown): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** A GitHub Actions run page: https://github.com/<owner>/<repo>/actions/runs/<id>[/...]. */
+function actionsRunUrl(raw: unknown): string | undefined {
+  const u = httpsUrl(raw);
+  if (!u) return undefined;
+  return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+(\/|$|\?)/.test(u) ? u : undefined;
 }
 
 function bad(error: string, status = 400) {
@@ -177,6 +189,8 @@ export async function POST(req: Request) {
   const pr_url = httpsUrl(body.pr_url);
   if (body.url && !url) return bad("url must be https");
   if (body.pr_url && !pr_url) return bad("pr_url must be https");
+  const workflow_url = actionsRunUrl(body.workflow_url);
+  if (body.workflow_url && !workflow_url) return bad("workflow_url must be a GitHub Actions run URL, https://github.com/<owner>/<repo>/actions/runs/<id>");
 
   const status: AgentStatus = STATUSES.includes(body.status as AgentStatus) ? (body.status as AgentStatus) : "done";
   // stage and key belong to the Software Factory board. On the Cloud Agents
@@ -216,6 +230,7 @@ export async function POST(req: Request) {
     title: cleanText(body.title, 160) ?? base.title,
     url: url ?? base.url,
     pr_url: pr_url ?? base.pr_url,
+    workflow_url: workflow_url ?? base.workflow_url,
     message: cleanText(body.message, 300),
     started_at: base.started_at ?? now,
     received_at: now,

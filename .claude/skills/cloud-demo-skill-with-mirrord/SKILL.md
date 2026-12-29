@@ -414,7 +414,7 @@ Final result:
 curl -sS -X POST "$CALLBACK_URL" \
   -H "Authorization: Bearer $CLOUD_AGENTS_CALLBACK_TOKEN" \
   -H "Content-Type: application/json" \
-  -d "{\"run_id\":\"$RUN_ID\",\"ticket\":\"$TICKET\",\"url\":\"<SHARE_URL>\",\"pr_url\":\"<PR URL>\",\"status\":\"done\"}"
+  -d "{\"run_id\":\"$RUN_ID\",\"ticket\":\"$TICKET\",\"url\":\"<SHARE_URL>\",\"pr_url\":\"<PR URL>\",\"workflow_url\":\"<actions run URL>\",\"status\":\"done\"}"
 ```
 
 Rules:
@@ -428,6 +428,11 @@ Rules:
 - `title` (optional, up to 160 characters) is the Linear issue title; send it in the
   first report. Build the JSON with `jq -n` when the title has quotes.
 - `url` is `SHARE_URL`. If it was not found, omit the `url` field and send `pr_url` only.
+- `workflow_url` (optional) is the GitHub Actions run of the preview workflow for this PR
+  (`https://github.com/<owner>/<repo>/actions/runs/<id>`, from Step 5.5's actions run URL).
+  The boards show it as the **Open workflow run** card next to the PR, so the presenter
+  can watch the preview build. Send it as soon as the run exists and again in the final
+  report; any other URL is refused.
 - Both URLs must be `https`. Do not send the per-service hosts.
 - A `200` with `"ok":true` means it landed. Print the response in the session.
 - On failure of the run itself (workflow failed, cluster unreachable, check failed),
