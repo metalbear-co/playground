@@ -22,6 +22,10 @@ const TEAMWORK_TEE_IMAGE_IDS = [
 ];
 const MISSING_TEAMWORK_TEE_IMAGE_ID = "Metal Mart/samples/mirrord-hoodie-front";
 
+// SOL-295 (MetalMart V2): product names are returned with spaced letters, so "MetalBear"
+// reads "M e t a l B e a r". Done in the query so every /products consumer gets the same name.
+const SPACED_NAME_SQL = "trim(regexp_replace(name, '(.)', '\\1 ', 'g'))";
+
 // Reviews live in ScyllaDB and everything else in Postgres. The driver connects on first use,
 // so the service starts and serves products even when ScyllaDB is absent or unreachable.
 const scylla = process.env.SCYLLA_HOST
@@ -110,7 +114,7 @@ app.get("/products", async (_req, res) => {
   // Set a breakpoint here; trigger with: curl http://localhost:28080/products -H "X-PG-Tenant: dev" (while port-forward + mirrord are running)
    console.log("[Inventory] Fetching Products");
   try {
-    const { rows } = await pool.query("SELECT id, name, description, price_cents, stock, image_url, image_urls, is_new FROM products ORDER BY id");
+    const { rows } = await pool.query(`SELECT id, ${SPACED_NAME_SQL} AS name, description, price_cents, stock, image_url, image_urls, is_new FROM products ORDER BY id`);
     res.json(rows);
   } catch (err) {
     console.error("Error fetching products:", err);
@@ -125,7 +129,7 @@ app.get("/products/:id", async (req, res) => {
   }
   try {
     const { rows } = await pool.query(
-      "SELECT id, name, description, price_cents, stock, image_url, image_urls, is_new FROM products WHERE id = $1",
+      `SELECT id, ${SPACED_NAME_SQL} AS name, description, price_cents, stock, image_url, image_urls, is_new FROM products WHERE id = $1`,
       [id]
     );
     if (rows.length === 0) {
