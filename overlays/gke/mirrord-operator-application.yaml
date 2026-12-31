@@ -67,10 +67,6 @@ spec:
               cow:
                 dbPod:
                   cow: true
-                  # The snapshot build Job runs the driver image, which is pulled with this
-                  # Secret (created out of band, see `cowDbBranching` below).
-                  imagePullSecrets:
-                    - name: ghcr-cow-csi-pull
           genericBranching: true
           genericBranchConfig:
             dbPod:
@@ -150,9 +146,6 @@ spec:
           shareIngress:
             # Must match shareIngress.shareDomain on the mirrord-share-ingress Application.
             shareDomain: preview.playground.metalbear.dev
-          # Pulls the copy-on-write CSI driver image for the `mirrord-cow-csi` DaemonSet.
-          imagePullSecrets:
-            - name: ghcr-cow-csi-pull
           # SQS splitting signs in to AWS with the operator's service account token, so no
           # access key is stored. The role is in metalbear-co/infra, environments/playground.
           extraEnv:
@@ -180,7 +173,6 @@ spec:
         # namespace and are created out of band:
         #   cow-store-operator  (`accessKeyId`, `secretAccessKey`)  read, write and delete
         #   cow-store-driver    (`accessKeyId`, `secretAccessKey`)  read only
-        #   ghcr-cow-csi-pull   (docker-registry)                   pulls the driver image
         # The bucket and its HMAC keys are in metalbear-co/infra, environments/playground.
         cowDbBranching:
           enabled: true
