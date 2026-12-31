@@ -59,6 +59,18 @@ spec:
           gcpPubsubSplitting: true
           temporalSplitting: true
           pgBranching: true
+          pgBranchConfig:
+            # Copy-on-write is opt-in: only a branch whose config sets `"profile": "cow"`
+            # starts from a snapshot clone. Every other PostgreSQL branch copies its source
+            # as before.
+            profiles:
+              cow:
+                dbPod:
+                  cow: true
+                  # The snapshot build Job runs the driver image, which is pulled with this
+                  # Secret (created out of band, see `cowDbBranching` below).
+                  imagePullSecrets:
+                    - name: ghcr-cow-csi-pull
           genericBranching: true
           genericBranchConfig:
             dbPod:
@@ -138,6 +150,9 @@ spec:
           shareIngress:
             # Must match shareIngress.shareDomain on the mirrord-share-ingress Application.
             shareDomain: preview.playground.metalbear.dev
+          # Pulls the copy-on-write CSI driver image for the `mirrord-cow-csi` DaemonSet.
+          imagePullSecrets:
+            - name: ghcr-cow-csi-pull
           # SQS splitting signs in to AWS with the operator's service account token, so no
           # access key is stored. The role is in metalbear-co/infra, environments/playground.
           extraEnv:
@@ -155,6 +170,52 @@ spec:
             - name: aws-token
               mountPath: /var/run/secrets/aws
               readOnly: true
+
+        # Copy-on-write database branches: a snapshot of a source database is built once,
+        # kept in a bucket, and cloned on the node for every branch that uses the `cow`
+        # profile of `pgBranchConfig` above.
+        #
+        # The driver runs on nodes labelled `mirrord.metalbear.co/cow-db-branching=true`;
+        # label a node by hand to give it the driver. These Secrets live in the `mirrord`
+        # namespace and are created out of band:
+        #   cow-store-operator  (`accessKeyId`, `secretAccessKey`)  read, write and delete
+        #   cow-store-driver    (`accessKeyId`, `secretAccessKey`)  read only
+        #   ghcr-cow-csi-pull   (docker-registry)                   pulls the driver image
+        # The bucket and its HMAC keys are in metalbear-co/infra, environments/playground.
+        cowDbBranching:
+          enabled: true
+          storage:
+            # A sparse file on the node's disk instead of a dedicated block device.
+            loopFile: pool.img
+            loopSize: 10Gi
+          store:
+            # Cloud Storage through its S3-compatible API, which signs with HMAC keys.
+            bucket: playground-383912-cow-snapshot-store
+            endpoint: https://storage.googleapis.com
+            region: auto
+            operatorCredentialsSecret: cow-store-operator
+            driverEnv:
+              - name: AWS_ACCESS_KEY_ID
+                valueFrom:
+                  secretKeyRef:
+                    name: cow-store-driver
+                    key: accessKeyId
+              - name: AWS_SECRET_ACCESS_KEY
+                valueFrom:
+                  secretKeyRef:
+                    name: cow-store-driver
+                    key: secretAccessKey
+          buildNetworkPolicy:
+            # Snapshot builds run in the operator's namespace and may only reach the
+            # databases listed here.
+            sources:
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: cow-branching-test
+                ports:
+                  - port: 5432
+                    protocol: TCP
 
         agent:
           injectHeaders: true
